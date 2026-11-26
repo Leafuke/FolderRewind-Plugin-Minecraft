@@ -13,6 +13,7 @@ public sealed partial class MinecraftSavesPlugin :
     IDiscoveryCapability,
     IDiscoveryDefinitionCatalog,
     IBackupConsistencyCapability,
+    ICapturedSourceValidator,
     IFilePolicyCapability,
     IBackupScopeCapability,
     IFolderMetadataCapability,
@@ -542,6 +543,7 @@ public sealed partial class MinecraftSavesPlugin :
         public string SourcePath { get; } = sourcePath;
         public bool IsStableSourceView => false;
         public CancellationToken CaptureCancellation { get; init; }
+        public CancellationToken LiveReadDeadline { get; init; }
         public IReadOnlyList<PluginDiagnostic> Diagnostics { get; } = diagnostics;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

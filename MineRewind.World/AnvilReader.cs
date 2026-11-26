@@ -39,6 +39,55 @@ public sealed class AnvilRegionIndex(byte[] header, long length, DateTime writeT
 public static class AnvilReader
 {
     public const int MaximumChunkBytes = 16 * 1024 * 1024;
+
+    /// <summary>Checks the allocation and chunk envelopes of captured bytes without decoding NBT.</summary>
+    public static async ValueTask<ChunkReadState> CheckRegionStructureAsync(Stream file, string path,
+        Semantic.RegionAddress region, Func<string, bool?> externalExists, CancellationToken token)
+    {
+        if (file.Length == 0) return ChunkReadState.Present;
+        if (file.Length < 8192) return ChunkReadState.Corrupt;
+
+        file.Position = 0;
+        var header = new byte[8192];
+        await file.ReadExactlyAsync(header, token).ConfigureAwait(false);
+        if (new AnvilRegionIndex(header, file.Length, DateTime.UnixEpoch).Valid.Any(valid => !valid))
+            return ChunkReadState.Corrupt;
+
+        var envelope = new byte[5];
+        var result = ChunkReadState.Present;
+        for (int slot = 0; slot < 1024; slot++)
+        {
+            token.ThrowIfCancellationRequested();
+            var location = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(slot * 4, 4));
+            if (location == 0) continue;
+
+            var offset = (long)(location >> 8) * 4096;
+            file.Position = offset;
+            await file.ReadExactlyAsync(envelope, token).ConfigureAwait(false);
+            var length = BinaryPrimitives.ReadInt32BigEndian(envelope);
+            var external = (envelope[4] & 128) != 0;
+            if (length < 1 || length > (location & 255) * 4096L - 4 || length > file.Length - offset - 4
+                || external && length != 1)
+                return ChunkReadState.Corrupt;
+
+            if ((envelope[4] & 127) is not (1 or 2 or 3 or 4))
+            {
+                result = ChunkReadState.UnsupportedCompression;
+                continue;
+            }
+            if (!external) continue;
+
+            var x = region.X * 32 + slot % 32;
+            var z = region.Z * 32 + slot / 32;
+            var externalPath = path[..(path.LastIndexOf('/') + 1)] + $"c.{x}.{z}.mcc";
+            switch (externalExists(externalPath))
+            {
+                case false: return ChunkReadState.Corrupt;
+                case null: result = ChunkReadState.Unavailable; break;
+            }
+        }
+        return result;
+    }
     public static AnvilRegionIndex ReadRegionIndex(string sourceRoot, string path)
     {
         using var stream = Open(sourceRoot, path);

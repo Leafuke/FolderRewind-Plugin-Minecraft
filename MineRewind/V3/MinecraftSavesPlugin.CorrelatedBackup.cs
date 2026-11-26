@@ -14,6 +14,7 @@ public sealed partial class MinecraftSavesPlugin
         private readonly SemaphoreSlim _gate = new(1);
         private readonly Dictionary<Guid, Freeze> _freezes = [];
         private readonly Dictionary<Guid, string> _sealFailures = [];
+        private readonly HashSet<Guid> _sealed = [];
         private readonly List<PluginDiagnostic> _diagnostics = [];
         private bool _closed;
         public bool RequiresExclusiveKnotLinkSession => false;
@@ -31,7 +32,8 @@ public sealed partial class MinecraftSavesPlugin
             try
             {
                 ObjectDisposedException.ThrowIf(_closed, this);
-                _sealFailures.Remove(folder.FolderId);
+                if (_sealed.Contains(folder.FolderId))
+                    throw new InvalidOperationException("This Source already completed its live read.");
                 var observed = BackupRunSession.Observe(source, context.OperationCancellation);
                 if (observed.Issues.Any(i => i.Code == "primary_metadata_missing"))
                     AddDiagnostic(folder.FolderId, "minerewind.primary_metadata_missing", DiagnosticSeverity.Warning);
@@ -78,7 +80,10 @@ public sealed partial class MinecraftSavesPlugin
             finally { _gate.Release(); }
 
             IConsistencyLease Lease(Freeze? freeze = null) => new MinecraftConsistencyLease(folder.Path, [])
-            { CaptureCancellation = run.Intent == ConsistencyIntent.Require && freeze != null ? freeze.Deadline.Token : default };
+            {
+                LiveReadDeadline = freeze?.Deadline.Token ?? default,
+                CaptureCancellation = run.Intent == ConsistencyIntent.Require ? freeze?.Deadline.Token ?? default : default
+            };
             IConsistencyLease Uncoordinated(string code) => new MinecraftConsistencyLease(folder.Path, EvidenceLost(folder.FolderId, code));
         }
 
@@ -91,6 +96,7 @@ public sealed partial class MinecraftSavesPlugin
             try
             {
                 ObjectDisposedException.ThrowIf(_closed, this);
+                _sealed.Add(folderId);
                 if (!_freezes.Remove(folderId, out var held))
                     return _sealFailures.TryGetValue(folderId, out var failure) ? EvidenceLost(folderId, failure) : [];
                 using (held.Deadline)

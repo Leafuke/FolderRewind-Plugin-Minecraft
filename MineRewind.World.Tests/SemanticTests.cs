@@ -154,6 +154,33 @@ public sealed partial class SemanticTests
     }
 
     [TestMethod]
+    public async Task CaptureStructureUsesRecordEndAndLogicalExternalReferences()
+    {
+        var source = Dir("world");
+        var path = Region(source, external: true);
+        var bytes = File.ReadAllBytes(path);
+        var end = 4 * 4096 + 4 + BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(4 * 4096));
+        const string relative = "region/r.-1.-1.mca";
+        Assert.IsTrue(MergeRegion.TryAddress(relative, [""], out var address));
+
+        async Task<ChunkReadState> Check(int length, bool? external)
+        {
+            using var input = new MemoryStream(bytes[..length]);
+            return await AnvilReader.CheckRegionStructureAsync(input, relative, address!, name =>
+            {
+                Assert.AreEqual("region/c.-1.-1.mcc", name);
+                return external;
+            }, default);
+        }
+
+        Assert.AreEqual(ChunkReadState.Present, await Check(end, true));
+        Assert.AreEqual(ChunkReadState.Corrupt, await Check(end - 1, true));
+        Assert.AreEqual(ChunkReadState.Corrupt, await Check(end, false));
+        Assert.AreEqual(ChunkReadState.Unavailable, await Check(end, null));
+        Assert.AreEqual(ChunkReadState.Present, await Check(0, null));
+    }
+
+    [TestMethod]
     public void CompressionDoesNotChangePayloadHashButContainerChangesAreRetained()
     {
         var hashes = new List<string?>(); var raw = new List<string>();

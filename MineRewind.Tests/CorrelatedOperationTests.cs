@@ -47,6 +47,7 @@ public sealed partial class V3VerticalSliceTests
     [DataRow(ConsistencyIntent.Require, false, false)]
     [DataRow(ConsistencyIntent.Prefer, false, false)]
     [DataRow(ConsistencyIntent.Require, true, true)]
+    [DataRow(ConsistencyIntent.Prefer, true, true)]
     public async Task SourceSealRequiresSameFreezeAndContinuousLiveReadEvidence(ConsistencyIntent intent, bool continuous, bool expire)
     {
         using var world = TemporaryWorld.Create();
@@ -70,6 +71,8 @@ public sealed partial class V3VerticalSliceTests
         await using var run = await fixture.Plugin.CreateSessionAsync(new(operation, config, [new(folder, new WholeSource())], intent), invocation);
         Assert.IsFalse(run.RequiresExclusiveKnotLinkSession);
         await using var lease = await run.AcquireSourceAsync(new(config, folder, intent) { CoordinationOnly = true }, invocation);
+        Assert.IsTrue(lease.LiveReadDeadline.CanBeCanceled);
+        Assert.AreEqual(intent == ConsistencyIntent.Require, lease.CaptureCancellation.CanBeCanceled);
         if (expire) clock.Advance(TimeSpan.FromSeconds(151));
         var sealing = (IAsyncSourceReadCompletion)run;
         if (intent == ConsistencyIntent.Require && (!continuous || expire))
@@ -81,7 +84,10 @@ public sealed partial class V3VerticalSliceTests
         {
             var evidence = await sealing.ReportSourceReadCompletedAsync(folder.FolderId, default);
             Assert.AreEqual(!continuous, evidence.Any(d => d.Code == "minerewind.freeze_unconfirmed"));
+            Assert.AreEqual(expire, evidence.Any(d => d.Code == "minerewind.coordination_window_expired"));
         }
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => run.AcquireSourceAsync(
+            new(config, folder, intent) { CoordinationOnly = true }, invocation).AsTask());
         await run.CompleteAsync(new(OperationOutcome.Success, [], BackupTerminalDispatch.NotRequired), default);
         CollectionAssert.AreEqual(new[] { "saveAndFreeze", "thaw" }, actions);
     }
