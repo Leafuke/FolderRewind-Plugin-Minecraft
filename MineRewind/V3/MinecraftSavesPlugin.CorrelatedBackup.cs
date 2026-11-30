@@ -6,13 +6,14 @@ namespace MineRewind;
 public sealed partial class MinecraftSavesPlugin
 {
     private sealed class CorrelatedBackupRun(
-        MinecraftSavesPlugin owner, BackupRunCoordinationRequest run, ICorrelatedOperationSteps steps)
+        MinecraftSavesPlugin owner, BackupRunCoordinationRequest run, ICorrelatedOperationSteps? steps, bool folderCopy)
         : IBackupRunCoordinationSession, IAsyncSourceReadCompletion
     {
         private static readonly TimeSpan LiveReadWindow = TimeSpan.FromSeconds(150);
         private sealed record Freeze(string World, Guid StepId, long Started, CancellationTokenSource Deadline);
         private readonly SemaphoreSlim _gate = new(1);
         private readonly Dictionary<Guid, Freeze> _freezes = [];
+        private readonly Dictionary<Guid, CopyWorldReadGuard> _copyGuards = [];
         private readonly Dictionary<Guid, string> _sealFailures = [];
         private readonly HashSet<Guid> _sealed = [];
         private readonly List<PluginDiagnostic> _diagnostics = [];
@@ -29,11 +30,19 @@ public sealed partial class MinecraftSavesPlugin
                 || source is null || !StringComparer.Ordinal.Equals(Path.GetFullPath(folder.Path), Path.GetFullPath(source.Folder.Path)))
                 throw new InvalidOperationException("Source is outside the correlated run.");
             await _gate.WaitAsync(context.OperationCancellation).ConfigureAwait(false);
+            CopyWorldReadGuard? pending = null;
             try
             {
                 ObjectDisposedException.ThrowIf(_closed, this);
                 if (_sealed.Contains(folder.FolderId))
                     throw new InvalidOperationException("This Source already completed its live read.");
+                if (_copyGuards.TryGetValue(folder.FolderId, out var existing))
+                {
+                    existing.Validate(context.OperationCancellation);
+                    var freeze = _freezes.GetValueOrDefault(folder.FolderId);
+                    if (freeze?.Deadline.IsCancellationRequested == true) return Uncoordinated("minerewind.coordination_window_expired");
+                    return Lease(freeze);
+                }
                 var observed = BackupRunSession.Observe(source, context.OperationCancellation);
                 if (observed.Issues.Any(i => i.Code == "primary_metadata_missing"))
                     AddDiagnostic(folder.FolderId, "minerewind.primary_metadata_missing", DiagnosticSeverity.Warning);
@@ -41,8 +50,20 @@ public sealed partial class MinecraftSavesPlugin
                 if (!observed.IsComplete || states.Any(s => s.State == WorldLockState.Unknown))
                     return Uncoordinated("minerewind.world_identity_unresolved");
                 var active = states.Where(s => s.State == WorldLockState.InUse).ToArray();
+                if (folderCopy)
+                {
+                    if (active.Length > 1) return Uncoordinated("minerewind.consistency_multiple_active_worlds");
+                    try
+                    {
+                        pending = new CopyWorldReadGuard(owner, source, observed.Worlds,
+                            states.Where(s => s.State == WorldLockState.Released).Select(s => s.World.Path), context.OperationCancellation);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    { return Uncoordinated("minerewind.world_identity_unresolved"); }
+                }
                 if (active.Length == 0 && !_freezes.ContainsKey(folder.FolderId)) return Lease();
                 if (active.Length != 1) return Uncoordinated("minerewind.consistency_multiple_active_worlds");
+                if (steps is null) return Uncoordinated("minerewind.consistency_save_timeout");
                 string world;
                 try { world = PhysicalWorldDirectory.Resolve(active[0].World.Path); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -77,13 +98,21 @@ public sealed partial class MinecraftSavesPlugin
                     if (!_freezes.ContainsKey(folder.FolderId)) deadline.Dispose();
                 }
             }
-            finally { _gate.Release(); }
+            finally { pending?.Dispose(); _gate.Release(); }
 
-            IConsistencyLease Lease(Freeze? freeze = null) => new MinecraftConsistencyLease(folder.Path, [])
+            IConsistencyLease Lease(Freeze? freeze = null)
             {
-                LiveReadDeadline = freeze?.Deadline.Token ?? default,
-                CaptureCancellation = run.Intent == ConsistencyIntent.Require ? freeze?.Deadline.Token ?? default : default
-            };
+                if (pending is not null)
+                {
+                    _copyGuards.Add(folder.FolderId, pending);
+                    pending = null;
+                }
+                return new MinecraftConsistencyLease(folder.Path, [])
+                {
+                    LiveReadDeadline = freeze?.Deadline.Token ?? default,
+                    CaptureCancellation = run.Intent == ConsistencyIntent.Require ? freeze?.Deadline.Token ?? default : default
+                };
+            }
             IConsistencyLease Uncoordinated(string code) => new MinecraftConsistencyLease(folder.Path, EvidenceLost(folder.FolderId, code));
         }
 
@@ -96,9 +125,19 @@ public sealed partial class MinecraftSavesPlugin
             try
             {
                 ObjectDisposedException.ThrowIf(_closed, this);
-                _sealed.Add(folderId);
+                if (!_sealed.Add(folderId)) return _sealFailures.TryGetValue(folderId, out var prior) ? EvidenceLost(folderId, prior) : [];
+                var copyEvidenceLost = folderCopy;
+                if (_copyGuards.Remove(folderId, out var guard))
+                {
+                    using (guard)
+                    {
+                        try { guard.Validate(cancellationToken); copyEvidenceLost = false; }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+                        { /* Still thaw the correlated world before reporting the failed seal. */ }
+                    }
+                }
                 if (!_freezes.Remove(folderId, out var held))
-                    return _sealFailures.TryGetValue(folderId, out var failure) ? EvidenceLost(folderId, failure) : [];
+                    return copyEvidenceLost ? RejectSeal("minerewind.world_identity_unresolved") : [];
                 using (held.Deadline)
                 {
                     var inWindow = owner.CoordinationClock.GetElapsedTime(held.Started) < LiveReadWindow;
@@ -106,17 +145,20 @@ public sealed partial class MinecraftSavesPlugin
                     CorrelatedStepResult receipt;
                     try
                     {
-                        receipt = await steps.RequestAsync(run.OperationId, folderId, held.World,
-                            "thaw", held.StepId, cancellationToken).ConfigureAwait(false);
+                        using var cleanup = folderCopy && cancellationToken.IsCancellationRequested ? new CancellationTokenSource(TimeSpan.FromSeconds(5)) : null;
+                        receipt = await steps!.RequestAsync(run.OperationId, folderId, held.World,
+                            "thaw", held.StepId, cleanup?.Token ?? cancellationToken).ConfigureAwait(false);
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                    catch (Exception)
                     {
+                        // A cleanup deadline may expire after the game has already thawed. Keep the failed seal
+                        // sticky so a later duplicate completion cannot turn this batch into a successful capture.
                         return RejectSeal("minerewind.freeze_unconfirmed");
                     }
                     if (!inWindow) return RejectSeal("minerewind.coordination_window_expired");
                     if (receipt.StepId == Guid.Empty || receipt.Outcome != "thawed" || !receipt.Continuous)
                         return RejectSeal("minerewind.freeze_unconfirmed");
-                    return [];
+                    return copyEvidenceLost ? RejectSeal("minerewind.world_identity_unresolved") : [];
                 }
             }
             finally { _gate.Release(); }
@@ -163,14 +205,18 @@ public sealed partial class MinecraftSavesPlugin
             {
                 if (_closed) return;
                 _closed = true;
+                foreach (var guard in _copyGuards.Values) guard.Dispose();
+                _copyGuards.Clear();
                 using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 foreach (var (folderId, held) in _freezes)
                 {
                     held.Deadline.Dispose();
                     try
                     {
-                        await steps.RequestAsync(run.OperationId, folderId, held.World, "thaw", held.StepId, cleanup.Token)
+                        var receipt = await steps!.RequestAsync(run.OperationId, folderId, held.World, "thaw", held.StepId, cleanup.Token)
                             .ConfigureAwait(false);
+                        if (receipt.StepId == Guid.Empty || receipt.Outcome != "thawed")
+                            AddDiagnostic(folderId, "minerewind.freeze_unconfirmed", DiagnosticSeverity.Warning);
                     }
                     catch (Exception)
                     {
@@ -181,6 +227,45 @@ public sealed partial class MinecraftSavesPlugin
                 _freezes.Clear();
             }
             finally { _gate.Release(); }
+        }
+
+        // A released lock probe is only an observation. Hold the existing lock throughout all live reads.
+        private sealed class CopyWorldReadGuard : IDisposable
+        {
+            private readonly BackupCoordinationSource _source;
+            private readonly HashSet<string> _worlds;
+            private readonly List<MinecraftStoppedWorldLock> _held = [];
+
+            internal CopyWorldReadGuard(MinecraftSavesPlugin plugin, BackupCoordinationSource source,
+                IReadOnlyList<ObservedWorld> worlds, IEnumerable<string> offline, CancellationToken token)
+            {
+                _source = source;
+                _worlds = worlds.Select(w => w.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    foreach (var path in offline)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        _held.Add(plugin.OpenStoppedWorldLock(path));
+                    }
+                    Validate(token);
+                }
+                catch { Dispose(); throw; }
+            }
+
+            internal void Validate(CancellationToken token)
+            {
+                var current = BackupRunSession.Observe(_source, token);
+                if (!current.IsComplete || !_worlds.SetEquals(current.Worlds.Select(w => w.Path)))
+                    throw new IOException("The worlds within the protected source boundary changed.");
+                foreach (var guard in _held) guard.RequireHeld();
+            }
+
+            public void Dispose()
+            {
+                foreach (var guard in _held) guard.Dispose();
+                _held.Clear();
+            }
         }
     }
 }

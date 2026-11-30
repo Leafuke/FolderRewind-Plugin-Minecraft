@@ -93,6 +93,29 @@ public sealed partial class V3VerticalSliceTests
     }
 
     [TestMethod]
+    public async Task LostThawReceiptRejectsRepeatedStrictSeal()
+    {
+        using var world = TemporaryWorld.Create();
+        using var held = world.AcquireSessionLock();
+        var fixture = Activate();
+        var (config, folder) = Snapshots(world.WorldPath);
+        using var deadline = new CancellationTokenSource();
+        var steps = new PeerSteps((op, id, path, kind, previous) =>
+        {
+            if (kind == "saveAndFreeze") return new(Guid.NewGuid(), "frozen");
+            deadline.Cancel();
+            throw new OperationCanceledException(deadline.Token);
+        });
+        var invocation = fixture.Invocation with { CorrelatedSteps = steps };
+        await using var run = await fixture.Plugin.CreateSessionAsync(new(Guid.NewGuid(), config,
+            [new(folder, new WholeSource())], ConsistencyIntent.Require), invocation);
+        await using var lease = await run.AcquireSourceAsync(new(config, folder, ConsistencyIntent.Require) { CoordinationOnly = true }, invocation);
+        var completion = (IAsyncSourceReadCompletion)run;
+        await Assert.ThrowsExactlyAsync<IOException>(() => completion.ReportSourceReadCompletedAsync(folder.FolderId, deadline.Token).AsTask());
+        await Assert.ThrowsExactlyAsync<IOException>(() => completion.ReportSourceReadCompletedAsync(folder.FolderId, default).AsTask());
+    }
+
+    [TestMethod]
     [DataRow(OperationOutcome.Success, true, OperationOutcome.Success)]
     [DataRow(OperationOutcome.Success, false, OperationOutcome.SuccessWithWarnings)]
     [DataRow(OperationOutcome.CommittedRecoveryRequired, false, OperationOutcome.CommittedRecoveryRequired)]

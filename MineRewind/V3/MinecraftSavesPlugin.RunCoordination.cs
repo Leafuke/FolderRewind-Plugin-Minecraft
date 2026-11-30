@@ -4,7 +4,7 @@ using MineRewind.World;
 
 namespace MineRewind;
 
-public sealed partial class MinecraftSavesPlugin : IBackupRunCoordinationCapability
+public sealed partial class MinecraftSavesPlugin : IFolderCopyRunCoordinationCapability
 {
     private readonly object _runGate = new();
     private readonly HashSet<BackupRunSession> _runs = [];
@@ -14,15 +14,24 @@ public sealed partial class MinecraftSavesPlugin : IBackupRunCoordinationCapabil
     private int _preparingRuns;
     internal TimeProvider CoordinationClock { get; set; } = TimeProvider.System;
 
-    public async ValueTask<IBackupRunCoordinationSession> CreateSessionAsync(BackupRunCoordinationRequest request, PluginInvocationContext context)
+    public ValueTask<IBackupRunCoordinationSession> CreateSessionAsync(BackupRunCoordinationRequest request, PluginInvocationContext context)
+        => CreateRunSessionAsync(request, context, folderCopy: false);
+
+    public ValueTask<IBackupRunCoordinationSession> CreateFolderCopySessionAsync(BackupRunCoordinationRequest request, PluginInvocationContext context)
+        => CreateRunSessionAsync(request, context, folderCopy: true);
+
+    private async ValueTask<IBackupRunCoordinationSession> CreateRunSessionAsync(BackupRunCoordinationRequest request,
+        PluginInvocationContext context, bool folderCopy)
     {
         EnsureActivated(); ValidateKind(request.Config.Kind);
         if (request.OperationId == Guid.Empty || request.Sources.Count == 0
             || request.Sources.Select(s => s.Folder.FolderId).Distinct().Count() != request.Sources.Count
             || request.Sources.Any(s => !request.Config.Folders.Any(f => f.FolderId == s.Folder.FolderId)))
             throw new ArgumentException("Invalid backup run Sources.");
-        if (context.CorrelatedSteps is { } steps)
-            return new CorrelatedBackupRun(this, request, steps);
+        if (folderCopy && request.Intent != ConsistencyIntent.Require)
+            throw new ArgumentException("Folder copies require continuous source protection.");
+        if (folderCopy || context.CorrelatedSteps is not null)
+            return new CorrelatedBackupRun(this, request, context.CorrelatedSteps, folderCopy);
         lock (_runGate) _preparingRuns++;
         try
         {
