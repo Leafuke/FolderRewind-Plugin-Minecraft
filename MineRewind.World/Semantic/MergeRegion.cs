@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 using fNbt;
 
 namespace MineRewind.World.Semantic;
@@ -9,6 +10,9 @@ public sealed record MergeChunk(int Slot, uint Timestamp, byte Compression, stri
 {
     public bool HasEmbeddedEntities { get; init; }
     public string? ContentIdentity { get; init; }
+    public int? DataVersion { get; init; }
+    public bool HasTransferLayout { get; init; }
+    public string? EncodedPayloadHash { get; init; }
 }
 public sealed record MergeRegionIndex(string Path, RegionAddress Address, IReadOnlyList<MergeChunk> Chunks);
 public sealed record MergeChunkSource(MergeRegionIndex Region, MergeChunk Chunk, int Side);
@@ -29,9 +33,14 @@ public static class MergeRegion
         MergeChunkFingerprintCache fingerprints)
         => ReadCoreAsync(path, address, open, paths, token, true, true, fingerprints);
 
+    // A standalone view opens mandatory external files through the same checked accessor as the region.
+    internal static Task<MergeRegionIndex> ReadTransferAsync(string path, RegionAddress address,
+        Func<string, CancellationToken, ValueTask<Stream>> open, Action<int> chargeDecoded, CancellationToken token)
+        => ReadCoreAsync(path, address, open, null, token, true, true, null, chargeDecoded);
+
     private static async Task<MergeRegionIndex> ReadCoreAsync(string path, RegionAddress address,
-        Func<string, CancellationToken, ValueTask<Stream>> open, IReadOnlySet<string> paths, CancellationToken token,
-        bool classifyContent, bool allowEmptyRegion, MergeChunkFingerprintCache? fingerprints)
+        Func<string, CancellationToken, ValueTask<Stream>> open, IReadOnlySet<string>? paths, CancellationToken token,
+        bool classifyContent, bool allowEmptyRegion, MergeChunkFingerprintCache? fingerprints, Action<int>? chargeDecoded = null)
     {
         await using var file = await open(path, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
@@ -57,14 +66,44 @@ public static class MergeRegion
                 || external && length != 1 || compression is not (1 or 2 or 3))
                 throw new InvalidDataException("merge_unsupported_chunk_envelope: " + path);
             var externalPath = external ? path[..(path.LastIndexOf('/') + 1)] + $"c.{x}.{z}.mcc" : null;
-            if (externalPath is not null && !paths.Contains(externalPath)) throw new InvalidDataException("merge_missing_external: " + externalPath);
+            if (externalPath is not null && paths is not null && !paths.Contains(externalPath)) throw new InvalidDataException("merge_missing_external: " + externalPath);
             await using var payload = externalPath is not null ? await open(externalPath, token).ConfigureAwait(false)
                 : new RegionCodec.BoundedReadStream(file, length - 1);
+            // The transfer output must retain the exact compressed payload, including external streams.
+            using var encodedHash = paths is null ? SHA256.Create() : null;
+            using var encoded = encodedHash is null ? null : new CryptoStream(payload, encodedHash, CryptoStreamMode.Read, leaveOpen: true);
             int? dataVersion = null, chunkX = null, chunkZ = null;
             var embedded = false; var unknownEntities = false; var legacy = false;
+            var sections = false; var fullChunk = false; var poiCoordinatesValid = true; var knownRegistry = true;
             string? contentIdentity = null;
-            var hash = RegionCodec.HashDecoded(payload, compression, token, reader =>
+            var hash = RegionCodec.HashDecoded(encoded ?? payload, compression, token, reader =>
             {
+                if (paths is null)
+                {
+                    // Fabric itself can use vanilla terrain. Reject foreign registry identifiers in the column actually being moved.
+                    if (reader.TagType == NbtTagType.String && (reader.TagName is "id" or "Name"
+                        || reader.ParentName == "palette" || address.Component == ChunkComponentKind.Poi && reader.TagName == "type"))
+                    {
+                        var value = reader.ReadValueAs<string>();
+                        if (value.Contains(':') && !value.StartsWith("minecraft:", StringComparison.Ordinal)
+                            && value.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is ':' or '/' or '.' or '_' or '-')) knownRegistry = false;
+                    }
+                    if (reader.Depth == 2 && reader.TagName == "sections" && reader.TagType == NbtTagType.List && address.Component == ChunkComponentKind.Terrain)
+                        sections = reader.ListType is NbtTagType.Compound or NbtTagType.End;
+                    if (reader.Depth == 2 && reader.TagName == "Sections" && reader.TagType == NbtTagType.Compound
+                        && address.Component == ChunkComponentKind.Poi) sections = true;
+                    if (reader.Depth == 2 && reader.TagName == "Status" && reader.TagType == NbtTagType.String)
+                        fullChunk = reader.ReadValueAs<string>() is "minecraft:full" or "full";
+                    if (address.Component == ChunkComponentKind.Poi && reader.TagName == "pos")
+                    {
+                        if (reader.TagType != NbtTagType.IntArray || reader.TagLength != 3) poiCoordinatesValid = false;
+                        else
+                        {
+                            var pos = reader.ReadValueAs<int[]>();
+                            poiCoordinatesValid &= Coordinates.ChunkAt(pos[0], pos[2]) == new ChunkKey(x, z);
+                        }
+                    }
+                }
                 if (reader.TagName is "Entities" or "entities")
                 {
                     // Root entity lists in modern proto-chunks are distinct from unknown layouts.
@@ -85,10 +124,15 @@ public static class MergeRegion
                     }
                 }
             }, classifyContent && address.Component == ChunkComponentKind.Terrain
-                ? (bytes, count, payloadHash) => contentIdentity = fingerprints is null
+                ? (bytes, count, payloadHash) =>
+                {
+                    chargeDecoded?.Invoke(count);
+                    contentIdentity = fingerprints is null
                     ? ChunkContentFingerprint.ReadValidated(bytes, count, new(x, z), token)?.MergeIdentity
-                    : fingerprints.ReadValidated(bytes, count, new(x, z), payloadHash, token)
-                : null);
+                    : fingerprints.ReadValidated(bytes, count, new(x, z), payloadHash, token);
+                }
+                : chargeDecoded is null ? null : (_, count, _) => chargeDecoded(count));
+            if (encoded is not null) await encoded.CopyToAsync(Stream.Null, token).ConfigureAwait(false);
             // Root-level position tags identify the modern terrain layout; legacy/mixed layouts
             // remain valid opaque payloads, but cannot participate in terrain-first composition.
             var knownModern = dataVersion > 0 && chunkX == x && chunkZ == z && !legacy && !unknownEntities;
@@ -97,7 +141,9 @@ public static class MergeRegion
                 throw new InvalidDataException("merge_chunk_coordinate_mismatch: " + path);
             chunks.Add(new(slot, BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(4096 + slot * 4, 4)),
                 compression, externalPath, offset + 5, length - 1, hash, separated)
-                { HasEmbeddedEntities = knownModern && embedded, ContentIdentity = contentIdentity });
+                { HasEmbeddedEntities = knownModern && embedded, ContentIdentity = contentIdentity, DataVersion = dataVersion,
+                  HasTransferLayout = knownRegistry && sections && (address.Component == ChunkComponentKind.Poi ? poiCoordinatesValid : fullChunk && separated),
+                  EncodedPayloadHash = encodedHash?.Hash is { } digest ? Convert.ToHexString(digest) : null });
         }
         return new(path, address, chunks);
     }
