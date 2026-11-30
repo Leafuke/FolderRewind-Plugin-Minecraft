@@ -577,13 +577,78 @@ public sealed partial class V3VerticalSliceTests
         Assert.AreEqual(42, patch.Data.GetProperty("Future").GetInt32());
     }
 
+    [TestMethod]
+    public async Task StartupReconciliationFillsEachMatchingCollectionIndependently()
+    {
+        using var fixture = new DiscoveryFixtureTests.DiscoveryFixture();
+        var worlds = new[] { "A", "B", "C" }.Select(n => fixture.World("game/saves/" + n)).ToArray();
+        fixture.World("game/versions/other/saves/D");
+        Directory.CreateDirectory(fixture.PathOf("game/mods"));
+        var plugin = new V3Plugin();
+        var registration = new FakeActivationContext(false);
+        await plugin.ActivateAsync(registration, default);
+        var capability = registration.Capabilities.OfType<IConfigReconciliationCapability>().Single(c => c.Kind == Kind);
+        var invocation = new PluginInvocationContext(PluginId, new FakeHostServices(), default, default);
+        foreach (var existing in worlds.Take(2))
+        {
+            var (config, _) = Snapshots(existing);
+            var proposal = await capability.ProposeAsync(new(config, "startup"), invocation);
+            CollectionAssert.AreEquivalent(worlds.Except([existing]).ToArray(),
+                proposal!.Changes.Cast<AddFolderChange>().Select(c => c.Folder.Path).ToArray());
+            Assert.AreEqual(config.Revision, proposal.ExpectedRevision);
+        }
+        var covered = Snapshots(fixture.PathOf("game/saves")).Config;
+        Assert.IsNull(await capability.ProposeAsync(new(covered, "startup"), invocation));
+    }
+
+    [TestMethod]
+    public async Task ManualDiscoveryWithStartupDisabledKeepsWorldsAndModsDistinct()
+    {
+        using var fixture = new DiscoveryFixtureTests.DiscoveryFixture();
+        var world = fixture.World("instance/saves/World");
+        var mods = Directory.CreateDirectory(fixture.PathOf("instance/mods")).FullName;
+        var plugin = new V3Plugin();
+        var registration = new FakeActivationContext(false, autoDiscoverSaves: false);
+        await plugin.ActivateAsync(registration, default);
+        var invocation = new PluginInvocationContext(PluginId, new FakeHostServices(), default, default);
+        var result = await plugin.DiscoverAsync(new([fixture.PathOf("instance")]), invocation);
+        var candidate = result.Candidates.Single();
+        var draft = candidate.ConfigDrafts.Single();
+        Assert.AreEqual(fixture.PathOf("instance/saves"), candidate.CollectionRoot);
+        Assert.IsFalse(draft.Folders.Single(f => f.Path == world).IsAuxiliary);
+        Assert.IsTrue(draft.Folders.Single(f => f.Path == mods).IsAuxiliary);
+
+        // The only managed world was removed. The original instance still supplies the collection identity.
+        var (original, _) = Snapshots(mods);
+        var config = original with { ProviderStates = draft.ProviderStates.ToDictionary(pair => pair.Key,
+            pair => new ProviderStateSnapshot(new(original.ConfigId, null), pair.Key, pair.Value.SchemaVersion, pair.Value.Data)) };
+        var supplement = registration.Capabilities.OfType<IConfigReconciliationCapability>().Single(c => c.Kind == Kind);
+        var proposal = await supplement.ProposeAsync(new(config, "startup"), invocation);
+        Assert.AreEqual(world, ((AddFolderChange)proposal!.Changes.Single()).Folder.Path);
+    }
+
+    [TestMethod]
+    public async Task ComparisonReportsNewSessionMarkerWithoutWritingToDownloadedWorld()
+    {
+        using var fixture = new DiscoveryFixtureTests.DiscoveryFixture();
+        var world = fixture.World("download");
+        var active = Activate();
+        var marker = Path.Combine(world, "session.lock");
+        var result = await active.Plugin.ProtectComparisonInputAsync(world, active.Invocation);
+        await using var guard = result.Lease!;
+        Assert.AreEqual(StoppedSourceState.Stopped, result.Check.State);
+        Assert.IsFalse(File.Exists(marker));
+        File.WriteAllText(marker, "game entered");
+        Assert.AreEqual(StoppedSourceState.Unknown, (await guard.RevalidateAsync(default)).State);
+    }
+
     private static ActivatedFixture Activate(FakeHostServices? services = null, bool preservePlayerData = false)
     {
         services ??= new FakeHostServices();
         var plugin = new V3Plugin();
         var activation = new FakeActivationContext(preservePlayerData);
         plugin.ActivateAsync(activation, CancellationToken.None).AsTask().GetAwaiter().GetResult();
-        Assert.AreSame(plugin, activation.Capability);
+        Assert.IsTrue(activation.Capabilities.Contains(plugin));
         return new ActivatedFixture(
             plugin,
             services,
@@ -663,13 +728,13 @@ public sealed partial class V3VerticalSliceTests
 
     private sealed class FakeActivationContext : IPluginActivationContext
     {
-        public FakeActivationContext(bool preservePlayerData)
+        public FakeActivationContext(bool preservePlayerData, bool autoDiscoverSaves = true)
         {
             Settings = new PluginSettingsSnapshot(
                 V3VerticalSliceTests.PluginId,
                 new Dictionary<string, JsonElement>
                 {
-                    ["AutoDiscoverSaves"] = Json("true"),
+                    ["AutoDiscoverSaves"] = Json(autoDiscoverSaves ? "true" : "false"),
                     ["PreservePlayerData"] = Json(preservePlayerData ? "true" : "false")
                 });
         }
@@ -677,10 +742,10 @@ public sealed partial class V3VerticalSliceTests
         public PluginId PluginId => V3VerticalSliceTests.PluginId;
         public PluginSettingsSnapshot Settings { get; }
         public IReadOnlyList<ConfigSnapshot> Configs => Array.Empty<ConfigSnapshot>();
-        public IPluginCapability? Capability { get; private set; }
+        public List<IPluginCapability> Capabilities { get; } = [];
 
         public void RegisterCapability<TCapability>(TCapability capability) where TCapability : class, IPluginCapability
-            => Capability = capability;
+            => Capabilities.Add(capability);
     }
 
     private sealed class FakeHostServices : IPluginHostServices

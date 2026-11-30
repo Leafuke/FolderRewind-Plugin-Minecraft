@@ -5,30 +5,30 @@
       "key": "AutoDiscoverSaves",
       "type": "boolean",
       "default": true,
-      "displayName": "Automatically discover Minecraft saves",
-      "description": "Let MineRewind discover local Minecraft worlds and propose configuration drafts.",
+      "displayName": "Add sibling worlds to existing projects at startup",
+      "description": "Each matching project receives all missing worlds in its saves collection, including previously removed worlds.",
       "localizedDisplayName": {
-        "en-US": "Automatically discover Minecraft saves",
-        "zh-CN": "自动发现 Minecraft 存档"
+        "en-US": "Add sibling worlds to existing projects at startup",
+        "zh-CN": "启动时补充已有项目的同目录存档"
       },
       "localizedDescription": {
-        "en-US": "Let MineRewind discover local Minecraft worlds and propose configuration drafts.",
-        "zh-CN": "允许 MineRewind 发现本机 Minecraft 世界，并生成可供审阅的配置草稿。"
+        "en-US": "Each matching project receives all missing worlds in its saves collection, including previously removed worlds.",
+        "zh-CN": "为每个匹配项目补齐同一存档目录的世界。手动移除的世界下次启动时也会重新加入。"
       }
     },
     {
       "key": "AutoCreateConfigs",
       "type": "boolean",
       "default": false,
-      "displayName": "Automatically create reviewed configurations",
-      "description": "After Host validation, atomically create configurations from reviewed discovery results.",
+      "displayName": "Create projects for new Minecraft instances at startup",
+      "description": "Discover Java instances and Bedrock collections and create missing projects, including previously deleted projects.",
       "localizedDisplayName": {
-        "en-US": "Automatically create reviewed configurations",
-        "zh-CN": "自动创建已审阅的配置"
+        "en-US": "Create projects for new Minecraft instances at startup",
+        "zh-CN": "启动时为新 Minecraft 实例创建项目"
       },
       "localizedDescription": {
-        "en-US": "After Host validation, atomically create configurations from reviewed discovery results.",
-        "zh-CN": "发现结果经 Host 校验后，自动以原子方式创建已审阅的配置。"
+        "en-US": "Discover Java instances and Bedrock collections and create missing projects, including previously deleted projects.",
+        "zh-CN": "从常见启动器和已知目录发现 Java 实例与基岩版世界集合并创建项目。删除的项目下次启动时也会重新创建。"
       }
     },
     {

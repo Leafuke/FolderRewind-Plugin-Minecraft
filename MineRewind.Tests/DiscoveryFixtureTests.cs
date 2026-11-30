@@ -96,7 +96,7 @@ public sealed class DiscoveryFixtureTests
         public override long TimestampFrequency => 1;
         public override long GetTimestamp() => Interlocked.Add(ref _ticks, 30);
     }
-    private sealed class DiscoveryFixture : IDisposable
+    internal sealed class DiscoveryFixture : IDisposable
     {
         internal string Root { get; } = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "MineRewind.Discovery", Guid.NewGuid().ToString("N"))).FullName;
         internal MinecraftDiscoveryEnvironment Environment => new()

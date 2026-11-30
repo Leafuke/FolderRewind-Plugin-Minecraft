@@ -10,9 +10,13 @@ internal static class MinecraftMetadataService
 {
     internal static ValueTask<FolderMetadataResult> ReadAsync(FolderMetadataRequest request, PluginInvocationContext context, WorldScanBudget? scanBudget = null)
     {
-        var token = context.OperationCancellation;
+        return ReadWorldAsync(request.Folder.Path, context.OperationCancellation, scanBudget);
+    }
+
+    internal static ValueTask<FolderMetadataResult> ReadWorldAsync(string path, CancellationToken token, WorldScanBudget? scanBudget = null)
+    {
         token.ThrowIfCancellationRequested();
-        var source = Path.GetFullPath(request.Folder.Path);
+        var source = Path.GetFullPath(path);
         var budget = scanBudget ?? new WorldScanBudget();
         var observed = WorldObserver.ObserveForDisplay(source, budget, token);
         if (observed.Kind == WorldObservationKind.Ordinary) return ValueTask.FromResult(new FolderMetadataResult([], []));
@@ -26,7 +30,12 @@ internal static class MinecraftMetadataService
             {
                 var facts = WorldLayoutReader.Read(source, root, rejectLinks: false, budget, token);
                 foreach (var file in facts.Dimensions.SelectMany(d => d.RegionFiles)) counted.Add(file.RelativePath);
-                if (facts.Issues.Any(i => i.Code == "dimension_layout_ambiguous")) budget.MarkIncomplete();
+                foreach (var issue in facts.Issues.Where(i => i.Code == "dimension_layout_ambiguous"))
+                {
+                    budget.MarkIncomplete();
+                    diagnostics.Add(Warning("dimension_layout_ambiguous", $"Conflicting dimension layouts: {issue.DimensionId} ({issue.RelativePath}).",
+                        $"维度 {issue.DimensionId} 存在多个目录布局（{issue.RelativePath}）。"));
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { diagnostics.Add(Warning("scan", "The region count is incomplete.", "区域文件统计未完成。")); }

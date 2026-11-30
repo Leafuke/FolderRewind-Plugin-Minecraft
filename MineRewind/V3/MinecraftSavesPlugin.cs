@@ -8,10 +8,10 @@ namespace MineRewind;
 
 public sealed partial class MinecraftSavesPlugin :
     IFolderRewindPlugin,
-    IFixedSpatialPreviewCapability,
+    IStandaloneSpatialInspector,
     ISpatialPreviewDemandCapability,
     IDiscoveryCapability,
-    IDiscoveryDefinitionCatalog,
+    IBrowsableDiscoveryCatalog,
     IBackupConsistencyCapability,
     ICapturedSourceValidator,
     IFilePolicyCapability,
@@ -78,7 +78,6 @@ public sealed partial class MinecraftSavesPlugin :
     ];
 
     private bool _activated;
-    private bool _autoDiscoverSaves = true;
     private bool _preservePlayerData;
 
     public DiscoveryProviderId ProviderId { get; } = new(DiscoveryIdentity);
@@ -118,9 +117,10 @@ public sealed partial class MinecraftSavesPlugin :
             throw new InvalidOperationException("A MineRewind instance can be activated only once.");
         }
 
-        _autoDiscoverSaves = ReadBoolean(context.Settings, "AutoDiscoverSaves", defaultValue: true);
         _preservePlayerData = ReadBoolean(context.Settings, "PreservePlayerData", defaultValue: false);
         context.RegisterCapability<IPluginCapability>(this);
+        context.RegisterCapability<IConfigReconciliationCapability>(new SiblingWorlds(MinecraftKind));
+        context.RegisterCapability<IConfigReconciliationCapability>(new SiblingWorlds(BedrockKind));
         _activated = true;
         return ValueTask.FromResult(PluginActivationResult.Empty);
     }
@@ -139,13 +139,6 @@ public sealed partial class MinecraftSavesPlugin :
     {
         EnsureActivated();
         ArgumentNullException.ThrowIfNull(request);
-        if (!_autoDiscoverSaves)
-        {
-            return new DiscoveryResult(
-                Array.Empty<DiscoveryCandidate>(),
-                Array.Empty<PluginDiagnostic>());
-        }
-
         var scan = await Task.Run(() => MinecraftDiscoveryService.Discover(request, context.OperationCancellation),
             context.OperationCancellation).ConfigureAwait(false);
         return new DiscoveryResult(scan.Instances.Select(CreateCandidate).ToArray(), scan.Diagnostics);
@@ -437,12 +430,23 @@ public sealed partial class MinecraftSavesPlugin :
             .Select(world => new FolderDraft(world.Path, world.Name, EmptyDraftStates)).ToList();
         if (!string.IsNullOrWhiteSpace(instance.ModsPath)
             && !folders.Any(folder => string.Equals(folder.Path, instance.ModsPath, StringComparison.OrdinalIgnoreCase)))
-            folders.Add(new FolderDraft(instance.ModsPath, "mods", EmptyDraftStates));
+            folders.Add(new FolderDraft(instance.ModsPath, "mods", EmptyDraftStates) { IsAuxiliary = true });
         var kind = instance.Edition == MinecraftEdition.Bedrock ? BedrockKind : MinecraftKind;
-        var config = new ConfigDraft(kind, instance.Name, folders, EmptyDraftStates);
+        var firstWorld = instance.Worlds[0].Path;
+        var collection = string.Equals(firstWorld, instance.Path, StringComparison.OrdinalIgnoreCase)
+            ? null : Path.GetDirectoryName(firstWorld);
+        var state = collection is null ? EmptyDraftStates : new Dictionary<StateOwnerId, ProviderStateDraft>
+        {
+            [MineRewindStateOwnerId] = new(MineRewindStateOwnerId, 1, JsonSerializer.SerializeToElement(new { collectionRoot = collection }))
+        };
+        var config = new ConfigDraft(kind, instance.Name, folders, state);
         var identity = instance.Edition == MinecraftEdition.Java
             ? StableId(instance.Path) : "bedrock-" + StableId(instance.Path);
-        return new DiscoveryCandidate(identity, instance.Name, [config]);
+        return new DiscoveryCandidate(identity, instance.Name, [config])
+        {
+            InstanceRoot = instance.Path,
+            CollectionRoot = collection
+        };
     }
     private static string StableId(string path)
     {

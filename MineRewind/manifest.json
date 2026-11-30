@@ -6,7 +6,7 @@
     "en-US": "MineRewind",
     "zh-CN": "MineRewind"
   },
-  "version": "1.11.5",
+  "version": "1.11.6",
   "author": "Leafuke",
   "description": "Enhanced Minecraft saves backup with discovery, reconciliation, region scope, consistency, metadata, hot restore, and commands.",
   "localizedDescription": {
@@ -15,7 +15,7 @@
   },
   "pluginApi": {
     "major": 3,
-    "minor": 23
+    "minor": 25
   },
   "entryAssembly": "MineRewind.dll",
   "entryType": "MineRewind.MinecraftSavesPlugin",
@@ -81,6 +81,7 @@
     "backupArtifactTransformer",
     "restoreMaterializer",
     "discovery",
+    "configReconciliation",
     "filePolicy",
     "backupScope",
     "backupConsistency",

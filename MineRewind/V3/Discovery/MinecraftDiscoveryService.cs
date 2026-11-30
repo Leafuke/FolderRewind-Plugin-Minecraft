@@ -8,6 +8,19 @@ internal sealed record MinecraftDiscoveryScan(IReadOnlyList<MinecraftDiscoveredI
 
 internal static class MinecraftDiscoveryService
 {
+    internal static MinecraftDiscoveryScan ScanCollections(IEnumerable<string> roots, MinecraftEdition edition, CancellationToken token)
+    {
+        var context = new MinecraftDiscoveryContext(token);
+        var scanner = new MinecraftLayoutScanner(context);
+        try
+        {
+            foreach (var root in roots)
+                scanner.Scan(new(root, MinecraftLocationKind.WorldsDirectory, edition, null, "siblings"));
+        }
+        catch (MinecraftDiscoveryBudgetException error) { context.Warn("minerewind.discovery_budget", error.Reason, ""); }
+        return new(scanner.Instances, context.Diagnostics);
+    }
+
     public static MinecraftDiscoveryScan Discover(DiscoveryRequest request, CancellationToken cancellationToken, MinecraftDiscoveryEnvironment? environment = null)
     {
         var context = new MinecraftDiscoveryContext(cancellationToken, environment);
