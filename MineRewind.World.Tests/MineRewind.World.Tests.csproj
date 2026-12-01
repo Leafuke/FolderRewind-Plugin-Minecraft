@@ -8,9 +8,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../test-support/LegacyFullFixture.cs" Link="Support/LegacyFullFixture.cs" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
-    <PackageReference Include="MSTest.TestAdapter" Version="4.0.2" />
-    <PackageReference Include="MSTest.TestFramework" Version="4.0.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
+    <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
     <ProjectReference Include="../MineRewind.World/MineRewind.World.csproj" />
     <ProjectReference Include="../tools/MineRewind.WorldProbe/MineRewind.WorldProbe.csproj" />
   </ItemGroup>

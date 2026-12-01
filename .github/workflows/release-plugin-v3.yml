@@ -13,8 +13,8 @@ jobs:
   package:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
       - name: Resolve and validate release version
@@ -41,7 +41,7 @@ jobs:
             if ($commit -cnotmatch '^[a-f0-9]{40}$') { throw 'Expected a full Host SDK source commit.' }
             "commit=$commit" >> $env:GITHUB_OUTPUT
           }
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         if: steps.contract.outputs.commit != ''
         with:
           repository: Leafuke/FolderRewind
@@ -58,12 +58,12 @@ jobs:
         if: steps.contract.outputs.commit == ''
         shell: pwsh
         run: ./tools/Build-Plugin.ps1 -EvidenceDirectory artifacts/test-results
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: MineRewind-frplugin
           path: artifacts/MineRewind-*.frplugin*
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: MineRewind-test-results

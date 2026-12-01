@@ -15,7 +15,8 @@ public sealed class ChunkContentFingerprintTests
     public void CanonicalHashesMatchFrozen110AcrossUtf8AndBufferBoundaries()
     {
         // Oracle: exact released 1.10.0 World DLL DB8FAB647C81552095DBCC3E8ED5F63A18B5EE478462D2D3EB7EC62D32DF214F.
-        var bytes = Bytes(FingerprintGoldenFixture.Create());
+        // Frozen with fNbt 1.0.0 before Java writes switched to modified UTF-8.
+        var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "ChunkFingerprint110.nbt"));
         Assert.AreEqual("5A29B97AC83FEE6D59FA250207A35BE4CCFDFD0B7C9908AA1657D687E65F6295", Convert.ToHexString(SHA256.HashData(bytes)));
         var expected = new ChunkContentFingerprint("9EA79FF6AEB9B450E2ED3A0D4F13E789F641A82405C99A3AE661D3339D1D69B7",
             "1C0A419E37015F91D0BF1ADAE237C5E2873BFD7AC6DBF419D94712D679B866D0",
@@ -23,6 +24,7 @@ public sealed class ChunkContentFingerprintTests
             "25B72F840F0ABF9E5BD28405DDBFE3DC6D679959DFC972A94756C4F35B0A2D2A")
         { MergeIdentity = "4F00491301F44D92D033BAE5AFF316691A8E92E41DEE93F0AA101ED22A9CBF3C" };
         Assert.AreEqual(expected, ChunkContentFingerprint.Read(bytes, new(-1, 0)));
+        Assert.AreEqual(expected, ChunkContentFingerprint.Read(Bytes(FingerprintGoldenFixture.Create()), new(-1, 0)));
         ChunkContentFingerprint? validated = null; string? callbackHash = null;
         using var stream = new MemoryStream(bytes, false);
         var raw = RegionCodec.HashDecoded(stream, 3, default, inspectPayload: (buffer, length, hash) =>

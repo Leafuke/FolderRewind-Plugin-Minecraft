@@ -20,7 +20,7 @@
     <PackageReference Include="FolderRewind.Plugin.Abstractions" Version="[$(PluginApiPackageVersion)]">
       <Private>false</Private>
     </PackageReference>
-    <PackageReference Include="fNbt" Version="1.0.0" />
+    <PackageReference Include="fNbt" Version="2.1.0" />
   </ItemGroup>
   <Target Name="VerifyResolvedContract" BeforeTargets="CoreCompile" DependsOnTargets="ResolveReferences" Condition="'$(DesignTimeBuild)'!='true'">
     <ItemGroup><_ContractReference Include="@(ReferencePath->WithMetadataValue('Filename', 'FolderRewind.Plugin.Abstractions'))" /></ItemGroup>
