@@ -1,11 +1,11 @@
 {
   "packageId": "FolderRewind.Plugin.Abstractions",
-  "version": "3.18.0",
-  "apiVersion": "3.18",
+  "version": "3.25.0",
+  "apiVersion": "3.25",
   "assemblyVersion": "3.0.0.0",
-  "sourceCommit": "b9fe99e01e7c5c1496fe88a23b64b03ffe911a29",
+  "sourceCommit": "67943b487072eee274ce72528bfde76388482308",
   "sourceState": "committed",
-  "sourceDigestSha256": "bd9e94f436e454f1c83f8d74a21df27b4f9a17622ef5a53002d0aec550ade816",
+  "sourceDigestSha256": "f7fde9d64faf0cf13b47f4a9ae7e55c51baee24d743799a457fe250b757160e4",
   "sourceDigestEncoding": "SHA256 of UTF-8 compact JSON entries ordered by filename; hashes cover committed source file bytes",
   "sources": [
     {
@@ -18,15 +18,23 @@
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/BackupRunCoordination.cs",
-      "sha256": "e7278b41a4fb31112237e810e674ef35431944c86e0e3c3234c3a1e491e0567c"
+      "sha256": "4b561cf20a3cf1b0eb179f40b07d6b7522f524ff9eb683674c22f51f09c06bd5"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/Capabilities.cs",
-      "sha256": "5e4d87902d22bbf0cb0274ea929135944b3c309fea69ae79388388cbf3f5987f"
+      "sha256": "b96b7273b81e85efa01a4b20688abc75d97e9a89fdaa232db00a7210b840a13b"
+    },
+    {
+      "path": "src/FolderRewind.Plugin.Abstractions/CapturedSourceValidation.cs",
+      "sha256": "3a1087a66ab9707309a66fb98b8bf1c1007b0b10203ffc49db5e7da14a5b8ea2"
+    },
+    {
+      "path": "src/FolderRewind.Plugin.Abstractions/CorrelatedOperations.cs",
+      "sha256": "46b96450d785cba48b263293f4353f437934664e570132362384afaf9d44672f"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/FolderRewind.Plugin.Abstractions.csproj",
-      "sha256": "57265d5058f6762b2a78b013426db92c918ba94ddbfde9d58d95eee7a48dde29"
+      "sha256": "a7c78ce02eaba4de3232989113a0b788747d8ef3c6e61c34ef76ef736e92063b"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/Identifiers.cs",
@@ -38,11 +46,11 @@
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/Lifecycle.cs",
-      "sha256": "570fc0986d64396f0350772113163ff7d831ae8b64a76f931b98781e3aa8e871"
+      "sha256": "43abac171a440b68ab52ccd531d9abcf2063b1a7f22903a762f2530a1388f728"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/Manifest.cs",
-      "sha256": "fe5a188ae7d7f9fe5083279d4f77aeca652895ebb253ee17232b560e95b5dc3c"
+      "sha256": "8ce936e889d0e1c2e4251f2e2147c0bd28c9530513bb80c2a34dd7ccb477e005"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/Merge.cs",
@@ -58,11 +66,11 @@
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/PluginApi.cs",
-      "sha256": "7ce57c0652bcb9c15d35599781be489244050ff057033f1896e62a14e673ecf8"
+      "sha256": "0a13d31d5a80ef7e178bb1065fc004862e7375a7e9944fdf5818f68947e4bfed"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/README.md",
-      "sha256": "39d5d03524f6b99e882146e28b4077c2a06415284a8b6f86b6a13378502132f2"
+      "sha256": "de0faae9c05ee1ccc4baad917812d0aa07f76a24a7f271ee7c7d1e1e117af6bd"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/Snapshots.cs",
@@ -70,14 +78,22 @@
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/SpatialPreview.cs",
-      "sha256": "a37b43f07baf9f1ecac2a54afd65e3505a5817ac7a687a7452aa5e8326c8af1c"
+      "sha256": "f90ae284734a6c66f3744fbb5d7a944e4bb302caaeacabf4afcd832e19eab83f"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/SpatialWorkspace.cs",
       "sha256": "617039f28dde1cdede428bdb7ab668809f76080301c9ae2a4a07d96e6adf478d"
+    },
+    {
+      "path": "src/FolderRewind.Plugin.Abstractions/StandaloneSpatialTransfer.cs",
+      "sha256": "75d2fc17e6d7664e853d5e9b1e95a21ec43fe97af1e4db24260e9e931d45af03"
+    },
+    {
+      "path": "src/FolderRewind.Plugin.Abstractions/StoppedSourceProtection.cs",
+      "sha256": "85ccdd67a928c17b871860ccfeee01eebdf5e99fe2ab3172ca6ba6ba53a73561"
     }
   ],
-  "packageSource": "https://api.nuget.org/v3-flatcontainer/folderrewind.plugin.abstractions/3.18.0/folderrewind.plugin.abstractions.3.18.0.nupkg",
-  "packageSha256": "04912526e5c65b65dfa5ed4e778a7262ef345fd484b02bca598aaed880348871",
-  "assemblySha256": "1d7371ee863d37167faabf96009f6933b6ec947c7d032461c679b1832eee35c1"
+  "packageSource": "https://api.nuget.org/v3-flatcontainer/folderrewind.plugin.abstractions/3.25.0/folderrewind.plugin.abstractions.3.25.0.nupkg",
+  "packageSha256": "44f4d6e2ffcae6e4042e4d336a9ffd124c842f56e370cb86b26cef64a4e8b165",
+  "assemblySha256": "0f45c2b69737987869f5e9cfd1cf87a19d1bad3863ecd5fb7c6e2b8400849ded"
 }
