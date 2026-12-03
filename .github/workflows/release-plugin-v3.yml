@@ -17,19 +17,15 @@ jobs:
       - uses: actions/setup-dotnet@v6.1.0
         with:
           global-json-file: global.json
-      - name: Resolve and validate release version
+      - name: Check release tag
+        if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         run: |
           $manifestVersion = (Get-Content MineRewind/manifest.json -Raw | ConvertFrom-Json).version
-          if ('${{ github.ref }}'.StartsWith('refs/tags/')) {
-            $tag = '${{ github.ref_name }}'
-            if (-not $tag.StartsWith('v')) { throw "Release tag must use v<SemVer>." }
-            $tagVersion = $tag.Substring(1)
-            if ($tagVersion -cne $manifestVersion) {
-              throw "Tag version '$tagVersion' does not match Manifest '$manifestVersion'."
-            }
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -cne "v$manifestVersion") {
+            throw "Release tag '$tag' must match 'v$manifestVersion'."
           }
-          "PLUGIN_VERSION=$manifestVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Resolve pinned development contract on 1.11.x
         id: contract
         shell: pwsh
@@ -54,10 +50,12 @@ jobs:
           ./candidate-host/scripts/release/New-DevelopmentPluginContract.ps1 -OutputDirectory artifacts/sdk
           ./tools/Build-Plugin.ps1 -Development -Provenance artifacts/sdk/contract.candidate.json `
             -NuGetConfig artifacts/sdk/NuGet.Config -PackageCache artifacts/sdk/cache -EvidenceDirectory artifacts/test-results
-      - name: Build, test and validate published contract
+      - name: Build, test and package with NuGet.org
         if: steps.contract.outputs.commit == ''
         shell: pwsh
-        run: ./tools/Build-Plugin.ps1 -EvidenceDirectory artifacts/test-results
+        run: |
+          ./tools/Build-Plugin.ps1 -PackageCache (Join-Path $env:RUNNER_TEMP 'minerewind-public-nuget') `
+            -EvidenceDirectory artifacts/test-results
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: MineRewind-frplugin

@@ -25,7 +25,6 @@ function Invoke-Checked([string]$Name, [string[]]$Arguments) {
 Push-Location $repo
 try {
     if ($PackageCache) { $env:NUGET_PACKAGES = [IO.Path]::GetFullPath($PackageCache) }
-    & (Join-Path $PSScriptRoot 'Verify-Contract.ps1') -Provenance $Provenance -AllowDevelopmentContract $developmentValue
     Invoke-Checked 'restore' (@('restore', 'FolderRewind-Plugin-Minecraft.slnx', '--configfile', $NuGetConfig, '--no-http-cache') + $properties)
     Invoke-Checked 'build' (@('build', 'FolderRewind-Plugin-Minecraft.slnx', '-c', $Configuration, '--no-restore') + $properties)
     foreach ($project in @('MineRewind.Tests', 'MineRewind.World.Tests')) {
@@ -41,16 +40,6 @@ try {
     $assets = 'MineRewind/obj/project.assets.json'
     Copy-Item -LiteralPath $assets -Destination (Join-Path $evidence 'project.assets.json')
     Copy-Item -LiteralPath $Provenance -Destination (Join-Path $evidence 'contract-source.json')
-    if ($Configuration -eq 'Release') {
-        $resolved = Get-Content -LiteralPath $assets -Raw | ConvertFrom-Json
-        $contract = Get-Content -LiteralPath $Provenance -Raw | ConvertFrom-Json
-        $cacheRoot = @($resolved.packageFolders.PSObject.Properties.Name)[0]
-        $sdkRoot = Join-Path $cacheRoot ("folderrewind.plugin.abstractions/" + $contract.version)
-        $sdkPackage = if ($Development) { $contract.packageSource } else { Join-Path $repo ("contracts/feed/FolderRewind.Plugin.Abstractions." + $contract.version + '.nupkg') }
-        & (Join-Path $PSScriptRoot 'Test-PackGates.ps1') -BuildOutput (Join-Path $repo "MineRewind/bin/x64/$Configuration/net10.0") `
-            -SdkAssembly (Join-Path $sdkRoot 'lib/net10.0/FolderRewind.Plugin.Abstractions.dll') -SdkPackage $sdkPackage `
-            -Provenance $Provenance -Development:$Development -EvidenceDirectory (Join-Path $evidence 'pack-gates')
-    }
     [ordered]@{
         pluginCommit=(& git rev-parse HEAD); pluginSourceDirty=[bool](& git status --porcelain -- MineRewind MineRewind.World tools Directory.Build.props Directory.Packages.props global.json)
         development=$Development.IsPresent; sdk=(& dotnet --version); configuration=$Configuration

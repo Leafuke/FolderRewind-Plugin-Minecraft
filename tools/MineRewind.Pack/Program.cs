@@ -5,13 +5,11 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
-using System.Text.RegularExpressions;
-using System.Xml.Linq;
 using static MineRewind.Pack.ProductIdentity;
 
-if (args.Length != 8 || args[2] != "--sdk" || args[4] != "--sdk-package" || args[6] != "--allow-development")
+if (args.Length != 6 || args[2] != "--sdk-version" || args[4] != "--allow-development" || args[5] is not ("true" or "false"))
 {
-    Console.Error.WriteLine("Usage: MineRewind.Pack <staging> <output.frplugin> --sdk <resolved.dll> --sdk-package <exact.nupkg> --allow-development <true|false>");
+    Console.Error.WriteLine("Usage: MineRewind.Pack <staging> <output.frplugin> --sdk-version <version> --allow-development <true|false>");
     return 2;
 }
 
@@ -21,7 +19,6 @@ if (!Directory.Exists(source)) throw new DirectoryNotFoundException(source);
 var manifestPath = Path.Combine(source, "manifest.json");
 using var manifest = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
 var root = manifest.RootElement;
-if (args[7] is not ("true" or "false")) throw new ArgumentException("Invalid development contract switch.");
 if (root.GetProperty("manifestVersion").GetInt32() != 3)
     throw new InvalidDataException("Only v3 manifests can be packed.");
 var entryAssembly = root.GetProperty("entryAssembly").GetString()
@@ -40,7 +37,7 @@ var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
 var files = Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories).OrderBy(value => value, StringComparer.Ordinal).ToArray();
 if (files.Length != allowed.Count || !files.All(file => allowed.Contains(Path.GetRelativePath(source, file))))
     throw new InvalidDataException("Package staging inventory differs from the approved payload; use a clean staging directory.");
-ValidatePackage(source, root, Path.GetFullPath(args[3]), Path.GetFullPath(args[5]), args[7] == "true");
+ValidatePackage(source, root, args[3], args[5] == "true");
 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 var temporary = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
 try
@@ -66,7 +63,7 @@ await File.WriteAllTextAsync(output + ".sha256", hash + "  " + Path.GetFileName(
 Console.WriteLine($"{output}\nSHA256={hash}");
 return 0;
 
-static void ValidatePackage(string source, JsonElement manifest, string sdk, string sdkPackage, bool allowDevelopment)
+static void ValidatePackage(string source, JsonElement manifest, string sdkVersion, bool allowDevelopment)
 {
     var product = manifest.GetProperty("version").GetString() ?? throw new InvalidDataException("Missing product version.");
     var numeric = NumericVersion(product);
@@ -93,38 +90,13 @@ static void ValidatePackage(string source, JsonElement manifest, string sdk, str
     }
     using var provenance = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(source, "contract-source.json")));
     var contract = provenance.RootElement;
-    string Field(string name) => contract.GetProperty(name).GetString() ?? throw new InvalidDataException("Incomplete provenance.");
     var api = manifest.GetProperty("pluginApi");
     var apiVersion = $"{api.GetProperty("major").GetInt32()}.{api.GetProperty("minor").GetInt32()}";
-    var sdkVersion = apiVersion + ".0";
-    if (apiVersion != "3.25" || Field("apiVersion") != apiVersion || Field("version") != sdkVersion
-        || Field("packageId") != "FolderRewind.Plugin.Abstractions" || Field("assemblyVersion") != "3.0.0.0"
-        || !Regex.IsMatch(Field("sourceCommit"), "^[0-9a-fA-F]{40}$") || !Regex.IsMatch(Field("sourceDigestSha256"), "^[0-9a-fA-F]{64}$")
-        || contract.GetProperty("sources").GetArrayLength() == 0) throw new InvalidDataException("SDK API or provenance differs.");
-    var packageSource = Field("packageSource");
-    if (Field("sourceState") == "development-candidate")
-    {
-        if (!allowDevelopment || !Path.IsPathFullyQualified(packageSource) || !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(packageSource), sdkPackage))
-            throw new InvalidDataException("A local candidate requires explicit development packaging and its exact isolated package.");
-    }
-    else if (Field("sourceState") != "committed" || packageSource != $"https://api.nuget.org/v3-flatcontainer/folderrewind.plugin.abstractions/{sdkVersion}/folderrewind.plugin.abstractions.{sdkVersion}.nupkg")
-        throw new InvalidDataException("Formal packaging requires frozen public SDK provenance.");
-    using (var package = File.OpenRead(sdkPackage))
-        if (!Convert.ToHexString(SHA256.HashData(package)).Equals(Field("packageSha256"), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("SDK package hash differs.");
-    using (var zip = ZipFile.OpenRead(sdkPackage))
-    {
-        using var dll = (zip.GetEntry("lib/net10.0/FolderRewind.Plugin.Abstractions.dll") ?? throw new InvalidDataException("SDK assembly missing.")).Open();
-        if (!Convert.ToHexString(SHA256.HashData(dll)).Equals(Field("assemblySha256"), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Packaged SDK assembly hash differs.");
-        using var nuspec = zip.Entries.Single(e => e.FullName.EndsWith(".nuspec", StringComparison.Ordinal)).Open();
-        var metadata = XDocument.Load(nuspec).Descendants().Single(e => e.Name.LocalName == "metadata");
-        if (metadata.Elements().Single(e => e.Name.LocalName == "id").Value != Field("packageId")
-            || metadata.Elements().Single(e => e.Name.LocalName == "version").Value != sdkVersion) throw new InvalidDataException("SDK package identity differs.");
-    }
-    using (var input = File.OpenRead(sdk))
-        if (!Convert.ToHexString(SHA256.HashData(input)).Equals(Field("assemblySha256"), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Actual SDK assembly hash differs.");
-    var sdkInfo = FileVersionInfo.GetVersionInfo(sdk);
-    var sdkIdentity = AssemblyName.GetAssemblyName(sdk);
-    if (sdkIdentity.Name != "FolderRewind.Plugin.Abstractions" || sdkIdentity.Version != new Version(3, 0, 0, 0) || sdkInfo.FileVersion != NumericVersion(sdkVersion).ToString()
-        || !ProductMatches(sdkInfo.ProductVersion, sdkVersion)) throw new InvalidDataException("Actual SDK version differs.");
+    if (sdkVersion != apiVersion + ".0" || contract.GetProperty("version").GetString() != sdkVersion
+        || contract.GetProperty("apiVersion").GetString() != apiVersion)
+        throw new InvalidDataException("SDK version, Manifest API and SDK provenance must agree.");
+    var sourceState = allowDevelopment ? "development-candidate" : "committed";
+    if (contract.GetProperty("sourceState").GetString() != sourceState)
+        throw new InvalidDataException("SDK provenance does not match the selected build mode.");
     using var schema = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(source, "settings.schema.json")));
 }

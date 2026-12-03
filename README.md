@@ -6,7 +6,7 @@
 
 有效的布局、格式、读取与构建约束见 [工程规范索引](docs/README.md)。
 
-世界预览支持地表、洞穴与切片、26.2/26.3 格式、Java LZ4Block 和部分历史世界识别。历史读取由 Host 物化临时目录后交给同一个 provider。公开 SDK 的精确来源及哈希见 `contracts/source-manifest.json`；`contracts/feed` 保留验证副本，普通构建不依赖 Host 源码。维护者操作见[插件、SDK 与主程序发布流程](https://folderrewind.top/docs/architecture/releasing)。
+世界预览支持地表、洞穴与切片、26.2/26.3 格式、Java LZ4Block 和部分历史世界识别。历史读取由 Host 物化临时目录后交给同一个 provider。正式构建从 NuGet.org 还原固定版本的 SDK，来源记录见 `contracts/source-manifest.json`。维护者操作见[插件、SDK 与主程序发布流程](https://folderrewind.top/docs/architecture/releasing)。
 
 Java 的热备份、热还原、NBT 玩家保留和区域备份只适用于 `Minecraft Saves`。新增 `Minecraft Bedrock Saves` 使用普通目录备份与还原，请先关闭游戏。
 
@@ -169,7 +169,6 @@ World1/
 使用 .NET 10 SDK，目标框架为 `net10.0`；插件不依赖 WinUI 或 Host 应用项目。在插件仓库根目录运行：
 
 ```powershell
-./tools/Verify-Contract.ps1
 dotnet restore FolderRewind-Plugin-Minecraft.slnx -p:Platform=x64 --configfile NuGet.Config
 dotnet build FolderRewind-Plugin-Minecraft.slnx -c Release -p:Platform=x64 --no-restore
 dotnet test MineRewind.Tests/MineRewind.Tests.csproj -c Release -p:Platform=x64 --no-restore --no-build
@@ -182,6 +181,6 @@ dotnet test MineRewind.World.Tests/MineRewind.World.Tests.csproj -c Release --no
 dotnet msbuild MineRewind/MineRewind.csproj /t:PackFrPlugin /p:Configuration=Release
 ```
 
-输出为 `artifacts/MineRewind-1.10.2.frplugin` 与同名 `.sha256`。Manifest 是产品版本权威，不匹配的版本覆盖直接失败。编译前校验实际解析的 SDK DLL 身份、精确版本和 SHA-256；打包同时校验完整产品版本、入口架构、API、固定载荷和来源包，禁止捆绑 `FolderRewind.Plugin.Abstractions.dll`。校验失败不会覆盖已有有效包。
+输出为 `artifacts/MineRewind-1.11.0.frplugin` 与同名 `.sha256`。打包器检查产品版本、入口架构、API 和固定载荷，包内通过 `contract-source.json` 记录 SDK 来源。
 
-隔离候选构建必须使用独立 NuGet 配置与包缓存，并显式设置 `ContractProvenance=<绝对路径/*.candidate.json>` 和 `AllowDevelopmentContract=true`。该模式不会更新源码 Manifest、正式来源清单或 NuGet.org 恢复路径。正式来源清单冻结前，默认构建与 CI 门禁会拒绝新版本。
+隔离候选构建使用独立 NuGet 配置与包缓存，并显式设置 `ContractProvenance=<绝对路径/*.candidate.json>` 和 `AllowDevelopmentContract=true`。正式打包要求来源清单中的 SDK 版本与项目和 manifest 一致。

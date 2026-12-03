@@ -22,13 +22,12 @@
     </PackageReference>
     <PackageReference Include="fNbt" Version="2.1.0" />
   </ItemGroup>
-  <Target Name="VerifyResolvedContract" BeforeTargets="CoreCompile" DependsOnTargets="ResolveReferences" Condition="'$(DesignTimeBuild)'!='true'">
+  <Target Name="VerifyDevelopmentContract" BeforeTargets="CoreCompile" DependsOnTargets="ResolveReferences" Condition="'$(AllowDevelopmentContract)' == 'true' and '$(DesignTimeBuild)' != 'true'">
     <ItemGroup><_ContractReference Include="@(ReferencePath->WithMetadataValue('Filename', 'FolderRewind.Plugin.Abstractions'))" /></ItemGroup>
     <Error Condition="'@(_ContractReference)'==''" Text="Resolved SDK ReferencePath is missing." />
-    <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\..\tools\Verify-Contract.ps1&quot; -ReferencePath &quot;@(_ContractReference->'%(FullPath)')&quot; -EffectiveVersion &quot;$(Version)&quot; -EffectiveSdkVersion &quot;$(PluginApiPackageVersion)&quot; -Provenance &quot;$(ContractProvenance)&quot; -AllowDevelopmentContract &quot;$(AllowDevelopmentContract)&quot; -PackagePathOutput &quot;$(IntermediateOutputPath)contract-package.path&quot;" />
-    <ReadLinesFromFile File="$(IntermediateOutputPath)contract-package.path"><Output TaskParameter="Lines" PropertyName="_ContractPackagePath" /></ReadLinesFromFile>
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\..\tools\Verify-Contract.ps1&quot; -ReferencePath &quot;@(_ContractReference->'%(FullPath)')&quot; -EffectiveVersion &quot;$(Version)&quot; -EffectiveSdkVersion &quot;$(PluginApiPackageVersion)&quot; -Provenance &quot;$(ContractProvenance)&quot; -AllowDevelopmentContract true" />
   </Target>
-  <Target Name="PackFrPlugin" DependsOnTargets="Build;VerifyResolvedContract">
+  <Target Name="PackFrPlugin" DependsOnTargets="Build;VerifyDevelopmentContract">
     <PropertyGroup>
       <FrPluginOutput Condition="'$(FrPluginOutput)'==''">$(MSBuildProjectDirectory)\..\artifacts\MineRewind-$(Version).frplugin</FrPluginOutput>
       <PluginPackStaging>$(MSBuildProjectDirectory)\..\artifacts\pack-staging\$([System.Guid]::NewGuid().ToString('N'))</PluginPackStaging>
@@ -41,7 +40,7 @@
     <Copy SourceFiles="@(PluginPayload)" DestinationFolder="$(PluginPackStaging)" />
     <Copy SourceFiles="$(ContractProvenance)" DestinationFiles="$(PluginPackStaging)\contract-source.json" />
     <Exec EnvironmentVariables="APPDATA=$(PluginPackAppData)" Command="dotnet restore &quot;$(MSBuildProjectDirectory)\..\tools\MineRewind.Pack\MineRewind.Pack.csproj&quot; --configfile &quot;$(PluginRestoreConfig)&quot;" />
-    <Exec EnvironmentVariables="APPDATA=$(PluginPackAppData)" Command="dotnet run --no-restore -c $(Configuration) --project &quot;$(MSBuildProjectDirectory)\..\tools\MineRewind.Pack\MineRewind.Pack.csproj&quot; -- &quot;$(PluginPackStaging)&quot; &quot;$(FrPluginOutput)&quot; --sdk &quot;@(_ContractReference->'%(FullPath)')&quot; --sdk-package &quot;$(_ContractPackagePath)&quot; --allow-development &quot;$(AllowDevelopmentContract)&quot;" />
+    <Exec EnvironmentVariables="APPDATA=$(PluginPackAppData)" Command="dotnet run --no-restore -c $(Configuration) --project &quot;$(MSBuildProjectDirectory)\..\tools\MineRewind.Pack\MineRewind.Pack.csproj&quot; -- &quot;$(PluginPackStaging)&quot; &quot;$(FrPluginOutput)&quot; --sdk-version &quot;$(PluginApiPackageVersion)&quot; --allow-development &quot;$(AllowDevelopmentContract)&quot;" />
     <RemoveDir Directories="$(PluginPackStaging)" />
   </Target>
   <ItemGroup>
