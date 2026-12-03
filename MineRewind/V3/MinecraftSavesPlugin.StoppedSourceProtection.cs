@@ -32,34 +32,47 @@ public sealed partial class MinecraftSavesPlugin : IStoppedSourceProtectionCapab
         if (request.Config.Kind != MinecraftKind || request.OperationId == Guid.Empty
             || !Enum.IsDefined(request.Operation) || !Path.IsPathFullyQualified(request.Folder.Path))
             return new(Unknown(UnsupportedLayout), null);
-        if (!SupportsStoppedSourceBoundary(request.Boundary))
-            return new(Unknown(IncompleteScope), null);
 
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.Folder.Path));
         MinecraftStoppedWorldLock? held = null;
         try
         {
-            held = OpenStoppedWorldLock(root);
-        }
-        catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33)
-        {
-            return new(new(StoppedSourceState.InUse, []), null);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return new(LockUnknown(root, error), null);
-        }
+            bool ordinaryFolder = false;
+            if (request.Operation == StoppedSourceOperation.ProtectCurrentWork)
+            {
+                var observed = MinecraftWorldPathResolver.Observe(root, token);
+                ordinaryFolder = observed.Kind == WorldObservationKind.Ordinary;
+                if (ordinaryFolder && !HasSessionLockFile(root))
+                {
+                    var ordinary = new StoppedSourceProtectionCheck(StoppedSourceState.Stopped, []);
+                    token.ThrowIfCancellationRequested();
+                    return new(ordinary, new OrdinaryFolderLease(root, null));
+                }
+                if (!ordinaryFolder && FindWorldAtRoot(observed, root) is null)
+                    return new(Unknown(UnsupportedLayout), null);
+            }
+            if (!ordinaryFolder && !SupportsStoppedSourceBoundary(request.Boundary))
+                return new(Unknown(IncompleteScope), null);
 
-        try
-        {
+            try { held = OpenStoppedWorldLock(root); }
+            catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33)
+            { return new(new(StoppedSourceState.InUse, []), null); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            { return new(LockUnknown(root, error), null); }
+
             // Replay starts from previously admitted Root identity. Its files can be between transaction steps.
-            var check = request.Operation == StoppedSourceOperation.Replay
-                ? new StoppedSourceProtectionCheck(StoppedSourceState.Stopped, [])
-                : ObserveStoppedWorld(root, request, token);
+            var check = request.Operation switch
+            {
+                StoppedSourceOperation.Replay => new StoppedSourceProtectionCheck(StoppedSourceState.Stopped, []),
+                StoppedSourceOperation.ProtectCurrentWork when ordinaryFolder => ObserveOrdinaryFolder(root, lockHeld: true, token),
+                _ => ObserveStoppedWorld(root, request, token)
+            };
             if (check.State != StoppedSourceState.Stopped) return new(check, null);
             token.ThrowIfCancellationRequested();
             held.RequireHeld();
-            var lease = new StoppedWorldLease(root, held, check);
+            IStoppedSourceProtectionLease lease = ordinaryFolder
+                ? new OrdinaryFolderLease(root, held)
+                : new StoppedWorldLease(root, held, check);
             held = null;
             return new(check, lease);
         }
@@ -75,13 +88,29 @@ public sealed partial class MinecraftSavesPlugin : IStoppedSourceProtectionCapab
             && boundary.FilterRules.All(MinecraftWorldFilePolicy.BackupExclusions.Contains)
             && boundary.Paths.ContainsFile("level.dat") && !boundary.Paths.ContainsFile("session.lock");
 
+    private static ObservedWorld? FindWorldAtRoot(WorldObservation observation, string root)
+        => observation is { Kind: WorldObservationKind.ResolvedWorlds, Worlds: [var world] }
+            && StringComparer.OrdinalIgnoreCase.Equals(world.Path, root) ? world : null;
+
+    private static bool HasSessionLockFile(string root)
+    {
+        try { return (File.GetAttributes(Path.Combine(root, "session.lock")) & FileAttributes.Directory) == 0; }
+        catch (FileNotFoundException) { return false; }
+    }
+
+    private static StoppedSourceProtectionCheck ObserveOrdinaryFolder(string root, bool lockHeld, CancellationToken token)
+        => MinecraftWorldPathResolver.Observe(root, token).Kind == WorldObservationKind.Ordinary
+            && (lockHeld || !HasSessionLockFile(root))
+            ? new(StoppedSourceState.Stopped, []) : Unknown(UnsupportedLayout);
+
     private static StoppedSourceProtectionCheck ObserveStoppedWorld(string root, StoppedSourceProtectionRequest request,
         CancellationToken token)
     {
-        var observed = MinecraftWorldPathResolver.Observe(root, token);
-        if (observed is not { Kind: WorldObservationKind.ResolvedWorlds, Worlds: [{ HasPrimaryMetadata: true } world] }
-            || !StringComparer.OrdinalIgnoreCase.Equals(world.Path, root))
-            return Unknown(UnsupportedLayout);
+        var world = FindWorldAtRoot(MinecraftWorldPathResolver.Observe(root, token), root);
+        if (world is null) return Unknown(UnsupportedLayout);
+        if (!world.HasPrimaryMetadata)
+            return request.Operation == StoppedSourceOperation.ProtectCurrentWork
+                ? CheckStoppedWorldContents(root, request.Boundary.Paths, token) : Unknown(UnsupportedLayout);
 
         var data = ReadStoppedWorldMetadata(root, token);
         if (data["DataVersion"] is not NbtInt version || !SurfaceReader.SupportsVersion(version.Value))
@@ -93,7 +122,25 @@ public sealed partial class MinecraftSavesPlugin : IStoppedSourceProtectionCapab
                 && dimension.RegionFiles.Any(file => file.Component == ChunkComponentKind.Terrain)))
             return Unknown(UnsupportedLayout, ("reason", "dimensions"));
 
-        var boundary = request.Boundary.Paths;
+        var check = CheckStoppedWorldContents(root, request.Boundary.Paths, token);
+        if (check.State != StoppedSourceState.Stopped) return check;
+
+        var observations = ReadEnvironmentEvidence(root, data, version.Value, family, token);
+        if (request.Operation == StoppedSourceOperation.Apply)
+        {
+            var expected = request.ExpectedObservations;
+            if (observations.Any(pair => expected.TryGetValue(pair.Key, out var value) && value != pair.Value))
+                return Unknown(MismatchedEnvironment) with { Observations = observations };
+            if (!IsComparableVanilla(observations) || !IsComparableVanilla(expected)
+                || !expected.ContainsKey(DataVersionKey) || !expected.ContainsKey(LayoutKey))
+                return Unknown(UnknownEnvironment) with { Observations = observations };
+        }
+        return check with { Observations = observations };
+    }
+
+    private static StoppedSourceProtectionCheck CheckStoppedWorldContents(string root, IBackupSourceBoundaryView boundary,
+        CancellationToken token)
+    {
         var budget = new WorldScanBudget();
         var pending = new Stack<(string Directory, int Depth)>();
         pending.Push((root, 0));
@@ -115,17 +162,7 @@ public sealed partial class MinecraftSavesPlugin : IStoppedSourceProtectionCapab
             }
         }
 
-        var observations = ReadEnvironmentEvidence(root, data, version.Value, family, token);
-        if (request.Operation == StoppedSourceOperation.Apply)
-        {
-            var expected = request.ExpectedObservations;
-            if (observations.Any(pair => expected.TryGetValue(pair.Key, out var value) && value != pair.Value))
-                return Unknown(MismatchedEnvironment) with { Observations = observations };
-            if (!IsComparableVanilla(observations) || !IsComparableVanilla(expected)
-                || !expected.ContainsKey(DataVersionKey) || !expected.ContainsKey(LayoutKey))
-                return Unknown(UnknownEnvironment) with { Observations = observations };
-        }
-        return new(StoppedSourceState.Stopped, []) { Observations = observations };
+        return new(StoppedSourceState.Stopped, []);
     }
 
     private static NbtCompound ReadStoppedWorldMetadata(string root, CancellationToken token)
@@ -175,6 +212,31 @@ public sealed partial class MinecraftSavesPlugin : IStoppedSourceProtectionCapab
     private static StoppedSourceProtectionCheck LockUnknown(string root, Exception error)
         => new(StoppedSourceState.Unknown, [LockProbeDiagnostic(new(WorldLockState.Unknown, Path.Combine(root, "session.lock"), error),
             DiagnosticSeverity.Error, StoppedProtection)]);
+
+    private sealed class OrdinaryFolderLease(string root, MinecraftStoppedWorldLock? held) : IStoppedSourceProtectionLease
+    {
+        private bool _disposed;
+
+        public ValueTask<StoppedSourceProtectionCheck> RevalidateAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                held?.RequireHeld();
+                return ValueTask.FromResult(ObserveOrdinaryFolder(root, held is not null, cancellationToken));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ObjectDisposedException)
+            { return ValueTask.FromResult(LockUnknown(root, error)); }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            _disposed = true;
+            held?.Dispose();
+            return ValueTask.CompletedTask;
+        }
+    }
 
     private sealed class StoppedWorldLease(string root, MinecraftStoppedWorldLock held, StoppedSourceProtectionCheck initialCheck)
         : IStoppedSourceProtectionLease
