@@ -3,7 +3,7 @@ using fNbt;
 namespace MineRewind.World;
 
 internal sealed record WorldMetadata(string Name, int? GameType, string Seed, long? Time, long? LastPlayed,
-    bool HasPlayer, int? DataVersion, bool NewFormat);
+    bool HasPlayer, int? DataVersion, bool NewFormat, string? VersionName);
 
 internal static class WorldMetadataReader
 {
@@ -14,7 +14,7 @@ internal static class WorldMetadataReader
         var file = BoundedNbtReader.Read(input, NbtReadLimits.Display, token, tag =>
         {
             if (tag.Name == "Player") { inlinePlayer = true; return false; }
-            return tag.Name is null or "" or "Data" or "DataVersion" or "LevelName" or "GameType" or "Time"
+            return tag.Name is null or "" or "Data" or "DataVersion" or "Version" or "Name" or "LevelName" or "GameType" or "Time"
                 or "LastPlayed" or "RandomSeed" or "WorldGenSettings" or "seed" or "singleplayer_uuid";
         });
         var data = file.RootTag["Data"] as NbtCompound ?? throw new InvalidDataException("level.dat has no Data compound.");
@@ -43,7 +43,7 @@ internal static class WorldMetadataReader
         }
         return new((data["LevelName"] as NbtString)?.Value ?? Path.GetFileName(world), (data["GameType"] as NbtInt)?.Value,
             seed, (data["Time"] as NbtLong)?.Value, (data["LastPlayed"] as NbtLong)?.Value,
-            player, (data["DataVersion"] as NbtInt)?.Value, modern);
+            player, (data["DataVersion"] as NbtInt)?.Value, modern, ((data["Version"] as NbtCompound)?["Name"] as NbtString)?.Value);
         FileStream Open(string path) => new(WorldPaths.RequireContained(source, path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
     }
 }

@@ -25,19 +25,21 @@ internal static class MinecraftTerrainTransfer
 
     internal static async Task<SpatialTransferPlan> PlanAsync(SpatialTransferRequest request, string policy, CancellationToken token)
     {
-        var regions = SelectRegions(request, policy, token);
+        var regions = SelectRegions(request, policy, token, out int version);
         var groups = new List<SpatialTransferGroup>(regions.Count);
         foreach (var region in regions)
-            groups.Add((await PrepareAsync(request, region.Key, region.Value, token).ConfigureAwait(false)).Plan);
+            groups.Add((await PrepareAsync(request, region.Key, region.Value, version, token).ConfigureAwait(false)).Plan);
         return new(groups);
     }
 
-    private static Dictionary<RegionKey, Dictionary<ChunkKey, bool>> SelectRegions(SpatialTransferRequest r, string policy, CancellationToken token)
+    private static Dictionary<RegionKey, Dictionary<ChunkKey, bool>> SelectRegions(SpatialTransferRequest r, string policy,
+        CancellationToken token, out int version)
     {
         token.ThrowIfCancellationRequested();
         if (r.OperationId == Guid.Empty || r.PolicyVersion != policy || string.IsNullOrWhiteSpace(r.Source.Identity)
             || string.IsNullOrWhiteSpace(r.Target.Identity) || r.Source.Identity == r.Target.Identity
-            || !MinecraftSavesPlugin.IsTransferLayout(r.Source.World.Compatibility) || r.Target.World.Compatibility != r.Source.World.Compatibility
+            || !MinecraftSavesPlugin.TryGetTransferVersion(r.Source.World.Compatibility, out version)
+            || r.Target.World.Compatibility != r.Source.World.Compatibility
             || r.Source.World.LayerId != MinecraftPathGrammar.Overworld || r.Target.World.LayerId != r.Source.World.LayerId)
             throw new InvalidDataException("Incompatible transfer inputs or policy.");
         var maxCells = Math.Min(65536, r.MaximumCells);
@@ -76,11 +78,10 @@ internal static class MinecraftTerrainTransfer
     }
 
     private static async Task<Prepared> PrepareAsync(SpatialTransferRequest request, RegionKey key, Dictionary<ChunkKey, bool> selection,
-        CancellationToken token)
+        int version, CancellationToken token)
     {
-        var modern = request.Source.World.Compatibility.StartsWith(MinecraftSavesPlugin.ModernLayout, StringComparison.Ordinal);
-        int version = modern ? 4790 : MinecraftSavesPlugin.TransferDataVersion;
         bool Supported(MergeChunk? chunk) => chunk is null || chunk.HasTransferLayout && chunk.DataVersion == version;
+        var prefix = WorldLayoutReader.BuiltInFamily(version) == WorldLayoutFamily.Namespaced ? "dimensions/minecraft/overworld/" : "";
         var budget = new DecodeBudget();
         var terrain = await ReadComponent(ChunkComponentKind.Terrain, "region").ConfigureAwait(false);
         var poi = await ReadComponent(ChunkComponentKind.Poi, "poi").ConfigureAwait(false);
@@ -125,7 +126,7 @@ internal static class MinecraftTerrainTransfer
             }
         var id = $"r.{key.X}.{key.Z}";
         // Include every original slot, including target slots outside the selection that the writer must preserve.
-        var evidence = JsonSerializer.SerializeToUtf8Bytes(new { request.OperationId, request.PolicyVersion,
+        var evidence = JsonSerializer.SerializeToUtf8Bytes(new { request.OperationId, request.PolicyVersion, request.Source.World.Compatibility,
             Source = request.Source.Identity, Target = request.Target.Identity, id, cells, components = components.Select(c =>
                 new { c.Path, Source = c.Source?.Chunks, Target = c.Target?.Chunks }) });
         var group = new SpatialTransferGroup(id, Convert.ToHexString(SHA256.HashData(evidence)), cells, sourcePaths, targetPaths, [.. writes]);
@@ -133,7 +134,6 @@ internal static class MinecraftTerrainTransfer
 
         async Task<Component> ReadComponent(ChunkComponentKind kind, string directory)
         {
-            var prefix = modern ? "dimensions/minecraft/overworld/" : "";
             var path = $"{prefix}{directory}/r.{key.X}.{key.Z}.mca";
             var address = new RegionAddress("", MinecraftPathGrammar.Overworld, key.X, key.Z, kind);
             return new(path, address, await ReadRegion(request.Source.Files, path, address, budget, token).ConfigureAwait(false),
@@ -174,11 +174,11 @@ internal static class MinecraftTerrainTransfer
 
     private static async Task<Prepared> Recheck(SpatialTransferRequest request, string policy, SpatialTransferGroup group, CancellationToken token)
     {
-        var regions = SelectRegions(request, policy, token);
+        var regions = SelectRegions(request, policy, token, out int version);
         foreach (var (key, selection) in regions)
         {
             if (group.Id != $"r.{key.X}.{key.Z}") continue;
-            var current = await PrepareAsync(request, key, selection, token).ConfigureAwait(false);
+            var current = await PrepareAsync(request, key, selection, version, token).ConfigureAwait(false);
             if (current.Plan.Evidence == group.Evidence && group.Cells.SequenceEqual(current.Plan.Cells)
                 && group.OutputPaths.SequenceEqual(current.Plan.OutputPaths) && group.SourcePaths.SequenceEqual(current.Plan.SourcePaths)
                 && group.TargetPaths.SequenceEqual(current.Plan.TargetPaths)) return current;

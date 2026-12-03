@@ -95,6 +95,11 @@ internal static class RegionCodec
     internal static string HashDecoded(Stream input, byte compression, CancellationToken token, Action<NbtReader>? inspect = null,
         Action<byte[], int, string>? inspectPayload = null)
     {
+        if (compression == 4)
+        {
+            var payload = JavaLz4Block.Decode(input, token);
+            return HashNbt(payload, payload.Length);
+        }
         using Stream decoded = compression switch
         {
             1 => new GZipStream(input, CompressionMode.Decompress, leaveOpen: true),
@@ -114,7 +119,13 @@ internal static class RegionCodec
                 count += read;
             }
             if (count == MaximumDecodedBytes && decoded.ReadByte() != -1) throw new DecodeLimitException();
-            using var nbt = new MemoryStream(bytes, 0, count, writable: false);
+            return HashNbt(bytes, count);
+        }
+        finally { Array.Clear(bytes, 0, count); ArrayPool<byte>.Shared.Return(bytes); }
+
+        string HashNbt(byte[] buffer, int length)
+        {
+            using var nbt = new MemoryStream(buffer, 0, length, writable: false);
             try
             {
                 var reader = new NbtReader(nbt);
@@ -130,17 +141,16 @@ internal static class RegionCodec
                         throw new DecodeLimitException();
                     inspect?.Invoke(reader);
                 }
-                if (!seenRoot || nbt.Position != count) throw new InvalidDataException("Invalid NBT framing.");
+                if (!seenRoot || nbt.Position != length) throw new InvalidDataException("Invalid NBT framing.");
             }
             catch (NbtFormatException ex) { throw new InvalidDataException("Malformed NBT.", ex); }
             token.ThrowIfCancellationRequested();
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            hash.AppendData(HashPrefix); hash.AppendData(bytes, 0, count);
+            hash.AppendData(HashPrefix); hash.AppendData(buffer, 0, length);
             var identity = Convert.ToHexString(hash.GetHashAndReset());
-            inspectPayload?.Invoke(bytes, count, identity);
+            inspectPayload?.Invoke(buffer, length, identity);
             return identity;
         }
-        finally { Array.Clear(bytes, 0, count); ArrayPool<byte>.Shared.Return(bytes); }
     }
 
     private static string JoinParent(string relative, string name)

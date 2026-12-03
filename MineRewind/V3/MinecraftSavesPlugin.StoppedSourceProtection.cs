@@ -86,7 +86,7 @@ public sealed partial class MinecraftSavesPlugin : IStoppedSourceProtectionCapab
         var data = ReadStoppedWorldMetadata(root, token);
         if (data["DataVersion"] is not NbtInt version || !SurfaceReader.SupportsVersion(version.Value))
             return Unknown(UnsupportedLayout, ("reason", "data-version"));
-        var family = version.Value >= 4786 ? WorldLayoutFamily.Namespaced : WorldLayoutFamily.Legacy;
+        var family = WorldLayoutReader.BuiltInFamily(version.Value);
         var layout = WorldLayoutReader.Read(root, root, rejectLinks: true, token: token);
         if (!layout.IsComplete || layout.Issues.Count != 0 || layout.Dimensions.Any(dimension => dimension.Family != family)
             || !layout.Dimensions.Any(dimension => dimension.Id == MinecraftPathGrammar.Overworld

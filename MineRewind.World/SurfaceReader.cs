@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using fNbt;
 
 namespace MineRewind.World;
@@ -6,9 +7,9 @@ public static class SurfaceReader
 {
     // Release DataVersions, 1.18–26.3. No floor-entry fallback into future/snapshot formats.
     // Source: https://github.com/misode/mcmeta/tree/summary/versions (2026-10-22).
-    private static readonly HashSet<int> SupportedVersions = [2860, 2865, 2975, 3105, 3117, 3120, 3218, 3337,
+    internal static IReadOnlySet<int> SupportedVersions { get; } = new[] { 2860, 2865, 2975, 3105, 3117, 3120, 3218, 3337,
         3463, 3465, 3578, 3698, 3700, 3837, 3839, 3953, 3955, 4080, 4082, 4189, 4325, 4435,
-        4438, 4440, 4554, 4556, 4671, 4786, 4788, 4790, 4903, 5023];
+        4438, 4440, 4554, 4556, 4671, 4786, 4788, 4790, 4903, 5023 }.ToFrozenSet();
 
     internal static bool SupportsVersion(int version) => SupportedVersions.Contains(version);
     public static ChunkSurface Read(ChunkKey key, ChunkRecord record, int maximumY, CancellationToken token = default, SurfaceViewMode mode = SurfaceViewMode.Surface)
@@ -29,7 +30,7 @@ public static class SurfaceReader
             var nbt = new NbtFile(); nbt.LoadFromStream(input, NbtCompression.None);
             var root = nbt.RootTag;
             var version = root.Get<NbtInt>("DataVersion")?.Value;
-            if (version is null || !SupportedVersions.Contains(version.Value))
+            if (version is null || !SupportsVersion(version.Value))
                 return ChunkSurface.Empty(key, ChunkReadState.UnsupportedVersion, version);
             if (root.Get<NbtInt>("xPos")?.Value != key.X || root.Get<NbtInt>("zPos")?.Value != key.Z)
                 return ChunkSurface.Empty(key, ChunkReadState.Corrupt, version);

@@ -109,6 +109,19 @@ public sealed partial class MinecraftSavesPlugin
         IReadOnlyDictionary<string, string> arguments, PluginInvocationContext context)
     {
         EnsureActivated();
+        if (command == "VERIFY_RESTART_TARGET")
+        {
+            if (arguments.TryGetValue("configId", out var configId) && arguments.TryGetValue("folderId", out var folder)
+                && Guid.TryParse(folder, out var folderId) && arguments.TryGetValue("physicalRoot", out var root))
+            {
+                var matches = await MatchAsync(root, context).ConfigureAwait(false);
+                var selected = matches.Targets.Where(m => m.ConfigId == configId && m.FolderId == folderId
+                    && !m.IsContainer && string.Equals(m.PhysicalRoot, root, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (matches.Complete && selected.Length == 1 && ProbeWorldLock(selected[0].PhysicalRoot).State == WorldLockState.InUse)
+                    return new(new(configId, folderId), []);
+            }
+            return new(null, [Diagnostic("minerewind.restart_target_unverified", DiagnosticSeverity.Error, "KnotLinkTargetResolution")]);
+        }
         if (!KnotLinkCoreCommands.FolderCommands.Contains(command)) return new(null, []);
         var configs = await context.HostServices.Configs.QueryAsync(MinecraftKind, context.OperationCancellation).ConfigureAwait(false);
         return ResolveActiveWorld(configs);

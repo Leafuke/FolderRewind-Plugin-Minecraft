@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.IO.Hashing;
 using System.Security.Cryptography;
 using fNbt;
+using K4os.Compression.LZ4;
 using MineRewind.World;
 
 namespace MineRewind.Tests;
@@ -131,13 +132,7 @@ public sealed class WorldReadTests
         }
         else if (compression == 4 && validLz4)
         {
-            // Independent literal Java LZ4Block raw block and terminal block; no production writer.
-            var header = new byte[21]; "LZ4Block"u8.CopyTo(header); header[8] = 0x10;
-            BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(9), nbt.Length);
-            BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(13), nbt.Length);
-            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(17), XxHash32.HashToUInt32(nbt, unchecked((int)0x9747b28c)));
-            content.Write(header); content.Write(nbt);
-            Array.Clear(header, 9, 12); content.Write(header);
+            content.Write(Lz4BlockPayload(nbt));
         }
         else content.Write(nbt);
         var payload = content.ToArray();
@@ -149,5 +144,28 @@ public sealed class WorldReadTests
         else payload.CopyTo(file, 8197);
         var path = Path.Combine(_root, "r.-1.-1.mca"); File.WriteAllBytes(path, file);
         return path;
+    }
+
+    internal static byte[] Lz4BlockPayload(byte[] nbt, bool compressed = false)
+    {
+        byte[] payload = nbt;
+        if (compressed)
+        {
+            payload = new byte[LZ4Codec.MaximumOutputSize(nbt.Length)];
+            int length = LZ4Codec.Encode(nbt, payload);
+            Assert.IsTrue(length > 0);
+            Array.Resize(ref payload, length);
+        }
+        // Java's default LZ4Block checksum uses the low 28 bits of XXHash32.
+        var header = new byte[21]; "LZ4Block"u8.CopyTo(header); header[8] = compressed ? (byte)0x20 : (byte)0x10;
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(9), payload.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(13), nbt.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(17), XxHash32.HashToUInt32(nbt, unchecked((int)0x9747b28c)) & 0x0FFFFFFFu);
+        using var content = new MemoryStream();
+        content.Write(header);
+        content.Write(payload);
+        Array.Clear(header, 9, 12); header[8] = 0x10;
+        content.Write(header);
+        return content.ToArray();
     }
 }

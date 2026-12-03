@@ -22,6 +22,9 @@ public sealed record WorldLayoutFacts(string WorldId, IReadOnlyList<DimensionLay
 /// <summary>Bounded layout facts. Callers retain their distinct complete/partial/scope acceptance policy.</summary>
 public static class WorldLayoutReader
 {
+    internal static WorldLayoutFamily BuiltInFamily(int dataVersion)
+        => dataVersion >= 4786 ? WorldLayoutFamily.Namespaced : WorldLayoutFamily.Legacy;
+
     /// <summary>Resolve only the requested identities. No component contents or unrelated dimensions are traversed.</summary>
     public static DimensionRootsFacts ResolveDimensionRoots(string sourceRoot, string worldRoot,
         IReadOnlyCollection<string> dimensionIds, CancellationToken token = default)

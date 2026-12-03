@@ -62,8 +62,9 @@ public static class MergeRegion
             var envelope = new byte[5]; await file.ReadExactlyAsync(envelope, token).ConfigureAwait(false);
             var length = BinaryPrimitives.ReadInt32BigEndian(envelope);
             var compression = (byte)(envelope[4] & 127); var external = (envelope[4] & 128) != 0;
+            var supportedCompression = compression is 1 or 2 or 3 || (compression == 4 && paths is null);
             if (length < 1 || length > (location & 255) * 4096L - 4 || length > file.Length - offset - 4
-                || external && length != 1 || compression is not (1 or 2 or 3))
+                || external && length != 1 || !supportedCompression)
                 throw new InvalidDataException("merge_unsupported_chunk_envelope: " + path);
             var externalPath = external ? path[..(path.LastIndexOf('/') + 1)] + $"c.{x}.{z}.mcc" : null;
             if (externalPath is not null && paths is not null && !paths.Contains(externalPath)) throw new InvalidDataException("merge_missing_external: " + externalPath);
@@ -74,20 +75,12 @@ public static class MergeRegion
             using var encoded = encodedHash is null ? null : new CryptoStream(payload, encodedHash, CryptoStreamMode.Read, leaveOpen: true);
             int? dataVersion = null, chunkX = null, chunkZ = null;
             var embedded = false; var unknownEntities = false; var legacy = false;
-            var sections = false; var fullChunk = false; var poiCoordinatesValid = true; var knownRegistry = true;
+            var sections = false; var fullChunk = false; var poiCoordinatesValid = true;
             string? contentIdentity = null;
             var hash = RegionCodec.HashDecoded(encoded ?? payload, compression, token, reader =>
             {
                 if (paths is null)
                 {
-                    // Fabric itself can use vanilla terrain. Reject foreign registry identifiers in the column actually being moved.
-                    if (reader.TagType == NbtTagType.String && (reader.TagName is "id" or "Name"
-                        || reader.ParentName == "palette" || address.Component == ChunkComponentKind.Poi && reader.TagName == "type"))
-                    {
-                        var value = reader.ReadValueAs<string>();
-                        if (value.Contains(':') && !value.StartsWith("minecraft:", StringComparison.Ordinal)
-                            && value.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is ':' or '/' or '.' or '_' or '-')) knownRegistry = false;
-                    }
                     if (reader.Depth == 2 && reader.TagName == "sections" && reader.TagType == NbtTagType.List && address.Component == ChunkComponentKind.Terrain)
                         sections = reader.ListType is NbtTagType.Compound or NbtTagType.End;
                     if (reader.Depth == 2 && reader.TagName == "Sections" && reader.TagType == NbtTagType.Compound
@@ -142,7 +135,7 @@ public static class MergeRegion
             chunks.Add(new(slot, BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(4096 + slot * 4, 4)),
                 compression, externalPath, offset + 5, length - 1, hash, separated)
                 { HasEmbeddedEntities = knownModern && embedded, ContentIdentity = contentIdentity, DataVersion = dataVersion,
-                  HasTransferLayout = knownRegistry && sections && (address.Component == ChunkComponentKind.Poi ? poiCoordinatesValid : fullChunk && separated),
+                  HasTransferLayout = sections && (address.Component == ChunkComponentKind.Poi ? poiCoordinatesValid : fullChunk && separated),
                   EncodedPayloadHash = encodedHash?.Hash is { } digest ? Convert.ToHexString(digest) : null });
         }
         return new(path, address, chunks);

@@ -43,6 +43,36 @@ public sealed partial class V3VerticalSliceTests
     }
 
     [TestMethod]
+    public async Task RestartProbeRequiresTheExactActiveSourceAndCanRepeatWithoutChangingTheWorld()
+    {
+        using var world = TemporaryWorld.Create();
+        using var unrelated = TemporaryWorld.Create();
+        var fixture = Activate();
+        var (original, folder) = Snapshots(world.WorldPath);
+        fixture.Services.Configs.QueryResults.Add(original);
+        fixture.Services.Configs.QueryResults.Add(original with { ConfigId = "second" });
+        var match = (await fixture.Plugin.MatchAsync(world.WorldPath, fixture.Invocation)).Targets.First();
+        var probe = new Dictionary<string,string> { ["configId"] = "second", ["folderId"] = folder.FolderId.ToString("D"),
+            ["physicalRoot"] = match.PhysicalRoot };
+        async Task<KnotLinkTargetResolution> Check() =>
+            await fixture.Plugin.ResolveTargetAsync("VERIFY_RESTART_TARGET", probe, fixture.Invocation);
+        using (world.AcquireSessionLock())
+        {
+            Assert.AreEqual("second", (await Check()).Target?.ConfigId);
+            Assert.AreEqual("second", (await Check()).Target?.ConfigId);
+            probe["configId"] = "missing";
+            Assert.IsNull((await Check()).Target);
+            probe["configId"] = "second";
+            probe["physicalRoot"] = unrelated.WorldPath;
+            Assert.IsNull((await Check()).Target);
+            probe["physicalRoot"] = match.PhysicalRoot;
+        }
+        var released = await Check();
+        Assert.IsNull(released.Target);
+        Assert.IsNotEmpty(released.Diagnostics);
+    }
+
+    [TestMethod]
     [DataRow(ConsistencyIntent.Require, true, false)]
     [DataRow(ConsistencyIntent.Require, false, false)]
     [DataRow(ConsistencyIntent.Prefer, false, false)]

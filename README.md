@@ -2,7 +2,7 @@
 
 为 [FolderRewind](https://github.com/Leafuke/FolderRewind) 提供 Minecraft 存档备份增强功能，重点覆盖热备份、热还原、自动发现世界存档，以及从现有配置识别 `.minecraft` 实例并创建配置。
 
-当前源码版本为 **1.10.2**，要求 Host 支持 **Plugin API 3.18 / Abstractions 3.18.0**，程序集身份保持 `3.0.0.0`。SDK 3.18.0 已在 NuGet.org 公开发布，正式构建使用已冻结的公开包与来源摘要，校验记录见 `contracts/source-manifest.json`。源码版本不表示插件已公开发布。
+当前源码版本为 **1.11.0**，要求 Host 支持 **Plugin API 3.25 / Abstractions 3.25.0**，程序集身份保持 `3.0.0.0`。本地开发使用有来源记录的精确 SDK 候选包。
 
 有效的布局、格式、读取与构建约束见 [工程规范索引](docs/README.md)。
 
@@ -43,9 +43,9 @@ Java 的热备份、热还原、NBT 玩家保留和区域备份只适用于 `Min
 
 ### 5. 自动识别并添加配置
 - 自动发现合并已知位置、记住的目录及现有 Minecraft 配置附近目录
-- `AutoDiscoverSaves` 控制发现提供程序；开启 `AutoCreateConfigs` 时 Host 在启动后执行扫描并提交候选
-- 默认仅生成可审阅的草稿；只有开启 `AutoCreateConfigs` 后才在启动时提交候选
-- 按实际路径去重，已管理的源不会再次加入新配置，已有混合配置不会被拆分
+- 启动时为已有项目补齐同一 `saves` 或 `minecraftWorlds` 集合的世界，每个项目独立去重。两个项目引用同一集合时，两者都会补齐。
+- 可独立开启启动时为新 Java 实例或基岩版世界集合建项目。Java 新项目包含全部世界和已有的 `mods`。开启相应自动化后，手动移除的世界或项目下次符合条件时会重新加入。
+- 工具目录提供手动查找、浏览 Java 世界地图、离线比较两个 Java 存档与地形合并。手动查找可查看已管理的存档，且不依赖启动开关。
 
 ### 6. 配置类型
 - 定义 `Minecraft Saves` 配置类型
@@ -104,8 +104,8 @@ PCL 下载缓存只是定位线索，不保证属于当前安装。仅确认目�
 
 | 设置项 | 类型 | 默认值 | 说明 |
 |--------|------|--------|------|
-| AutoDiscoverSaves | Boolean | true | 允许发现本机世界并生成可审阅的配置草稿 |
-| AutoCreateConfigs | Boolean | false | 启动时扫描已知位置、记住的根及已有配置附近目录，经 Host 校验后为未管理世界创建配置 |
+| AutoDiscoverSaves | Boolean | true | 启动时为已有项目补充同一存档集合下缺少的世界 |
+| AutoCreateConfigs | Boolean | false | 启动时复用向导的检测能力，为尚未收录的实例或世界集合创建项目 |
 | PreservePlayerData | Boolean | false | Java 普通还原时保留所有玩家的选定 NBT 字段；远程显式 true/false 可覆盖本次设置 |
 
 ## 热键

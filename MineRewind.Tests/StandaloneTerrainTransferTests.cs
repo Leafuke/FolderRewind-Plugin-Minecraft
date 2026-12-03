@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using fNbt;
 using FolderRewind.Plugin.Abstractions;
+using MineRewind.World;
 
 namespace MineRewind.Tests;
 
@@ -77,40 +78,100 @@ public sealed partial class SemanticMergeTests
     }
 
     [TestMethod]
-    public async Task NamespacedOverworldKeepsRuntimeDifferencesAndWritesOnlySelectedTerrainAndPoi()
+    [DataRow(4790)]
+    [DataRow(5023)]
+    public async Task NamespacedOverworldKeepsRuntimeDifferencesAndTransfersCustomTerrainAndPoi(int version)
     {
         const string root = "dimensions/minecraft/overworld/";
         const string region = root + "region/r.0.0.mca", poi = root + "poi/r.0.0.mca";
         var provider = new MinecraftSavesPlugin();
         await provider.ActivateAsync(new Activation(), default);
         var context = new PluginInvocationContext(new(MinecraftSavesPlugin.PluginIdentity), null!, default, default);
-        var first = Column(0, 1, version: 4790);
+        var first = Column(0, 1, version: version);
         var other = new NbtFile();
         using var stream = new MemoryStream(first);
         other.LoadFromStream(stream, NbtCompression.None);
         other.RootTag.Add(new NbtLong("LastUpdate", 123));
         var modded = new NbtFile();
-        using var modStream = new MemoryStream(Column(3, 1, version: 4790));
+        using var modStream = new MemoryStream(Column(3, 1, version: version));
         modded.LoadFromStream(modStream, NbtCompression.None);
         ((NbtCompound)((NbtList)modded.RootTag["block_entities"]!)[0]).Add(new NbtString("id", "example:machine"));
-        var source = World((region, Region((0, first), (1, Column(1, 2, version: 4790)), (2, Column(2, 2, version: 4790)),
-            (3, modded.SaveToBuffer(NbtCompression.None)))),
-            (poi, Region((1, Poi(7, 4790)))));
-        var target = World((region, Region((0, other.SaveToBuffer(NbtCompression.None)), (1, Column(1, 2, version: 4790)))),
-            (poi, Region((1, Poi(6, 4790)))), ("region/r.0.0.mca", [1, 2]));
-        var request = Request(provider, source, target, new(0, 0, 64, 16), true);
-        var world = request.Source.World with { Compatibility = MinecraftSavesPlugin.ModernLayout + "fabric-tags", Version = "26.1.2 (4790)" };
-        request = request with { Source = request.Source with { World = world }, Target = request.Target with { World = world } };
+        NbtTag customBlock = version == 5023 ? new NbtString(null, "example:ore") : new NbtCompound { new NbtString("Name", "example:ore") };
+        ((NbtList)modded.RootTag["sections"]!).Add(new NbtCompound
+        {
+            new NbtByte("Y", 0), new NbtCompound("block_states") { new NbtList("palette", [customBlock]) },
+            new NbtCompound("biomes") { new NbtList("palette", [new NbtString(null, "example:biome")]) }
+        });
+        var moddedTerrain = modded.SaveToBuffer(NbtCompression.None);
+        var station = new NbtCompound { new NbtString("type", "example:station"), new NbtIntArray("pos", [48, 64, 0]) };
+        var moddedPoi = new NbtFile(new NbtCompound("")
+        {
+            new NbtInt("DataVersion", version),
+            new NbtCompound("Sections") { new NbtCompound("4") { new NbtList("Records", [station]) } }
+        }).SaveToBuffer(NbtCompression.None);
+        var source = World((region, Region((0, first), (1, Column(1, 2, version: version)), (2, Column(2, 2, version: version)), (3, moddedTerrain))),
+            (poi, Region((1, Poi(7, version)), (3, moddedPoi))));
+        var target = World((region, Region((0, other.SaveToBuffer(NbtCompression.None)), (1, Column(1, 2, version: version)))),
+            (poi, Region((1, Poi(6, version)))), ("region/r.0.0.mca", [1, 2]));
+        var request = Request(provider, source, target, new(0, 0, 64, 16), true, $"java/{version}/minecraft:overworld/namespaced");
         var group = (await provider.PlanAsync(request, context)).Groups.Single();
-        CollectionAssert.AreEqual(new[] { SpatialTransferCellKind.StorageOnly, SpatialTransferCellKind.Different, SpatialTransferCellKind.Fill, SpatialTransferCellKind.Locked },
+        CollectionAssert.AreEqual(new[] { SpatialTransferCellKind.StorageOnly, SpatialTransferCellKind.Different, SpatialTransferCellKind.Fill, SpatialTransferCellKind.Fill },
             group.Cells.Select(c => c.Kind).ToArray());
         Assert.IsFalse(group.Cells[0].UseSource);
         var output = target.ToDictionary();
         await provider.BuildGroupAsync(request, group, new TransferOutput(output), context);
         await provider.VerifyGroupAsync(request, group, new TransferView(output), context);
         CollectionAssert.AreEqual(Slot(target[region], 0), Slot(output[region], 0));
-        CollectionAssert.AreEqual(Poi(7, 4790), Slot(output[poi], 1));
+        CollectionAssert.AreEqual(Poi(7, version), Slot(output[poi], 1));
+        CollectionAssert.AreEqual(moddedTerrain, Slot(output[region], 3));
+        CollectionAssert.AreEqual(moddedPoi, Slot(output[poi], 3));
         CollectionAssert.AreEqual(target["region/r.0.0.mca"], output["region/r.0.0.mca"]);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task StandaloneTransferKeepsLz4StorageAndValidatesTheOutputChecksum(bool external)
+    {
+        const string region = "region/r.0.0.mca", externalPath = "region/c.0.0.mcc";
+        const int version = 4671;
+        var provider = new MinecraftSavesPlugin();
+        await provider.ActivateAsync(new Activation(), default);
+        var context = new PluginInvocationContext(new(MinecraftSavesPlugin.PluginIdentity), null!, default, default);
+        var payload = WorldReadTests.Lz4BlockPayload(Column(0, 7, version: version), compressed: external);
+        var sourceRegion = external ? ExternalRegion() : Region((0, payload));
+        sourceRegion[8196] = external ? (byte)132 : (byte)4;
+        var source = World((region, sourceRegion));
+        if (external) source.Add(externalPath, payload);
+        var previous = Column(0, 2, version: version);
+        var outsideSelection = Column(1, 5, version: version);
+        var target = World((region, Region((0, previous), (1, outsideSelection))));
+        var request = Request(provider, source, target, new(0, 0, 16, 16), true, "java/4671/minecraft:overworld/legacy");
+        var group = (await provider.PlanAsync(request, context)).Groups.Single();
+        Assert.IsTrue(group.Cells.Single().UseSource);
+        var output = target.ToDictionary();
+        await provider.BuildGroupAsync(request, group, new TransferOutput(output), context);
+        await provider.VerifyGroupAsync(request, group, new TransferView(output), context);
+        Assert.AreEqual(sourceRegion[8196], output[region][8196]);
+        CollectionAssert.AreEqual(payload, external ? output[externalPath] : Slot(output[region], 0));
+        CollectionAssert.AreEqual(previous, Slot(target[region], 0));
+        CollectionAssert.AreEqual(outsideSelection, Slot(output[region], 1));
+        var corruptedFile = external ? externalPath : region;
+        output[corruptedFile] = (byte[])output[corruptedFile].Clone();
+        output[corruptedFile][(external ? 0 : 8197) + 17] ^= 1;
+        await Assert.ThrowsAsync<InvalidDataException>(async () => await provider.VerifyGroupAsync(request, group, new TransferView(output), context));
+    }
+
+    [TestMethod]
+    public async Task StandalonePlanningRejectsDifferentDataVersionsInTheSameLayout()
+    {
+        var provider = new MinecraftSavesPlugin();
+        await provider.ActivateAsync(new Activation(), default);
+        var context = new PluginInvocationContext(new(MinecraftSavesPlugin.PluginIdentity), null!, default, default);
+        var request = Request(provider, World(), World(), new(0, 0, 16, 16), true);
+        request = request with { Target = request.Target with
+            { World = request.Target.World with { Compatibility = "java/3837/minecraft:overworld/legacy" } } };
+        await Assert.ThrowsAsync<InvalidDataException>(async () => await provider.PlanAsync(request, context));
     }
 
     private static byte[] Slot(byte[] bytes, int slot)
@@ -131,9 +192,9 @@ public sealed partial class SemanticMergeTests
         new NbtCompound("Sections"), new NbtInt("marker", marker) }).SaveToBuffer(NbtCompression.None);
 
     private static SpatialTransferRequest Request(MinecraftSavesPlugin provider, Dictionary<string, byte[]> source, Dictionary<string, byte[]> target,
-        SpatialPreviewBounds bounds, bool replace)
+        SpatialPreviewBounds bounds, bool replace, string compatibility = "java/3700/minecraft:overworld/legacy")
     {
-        var world = new SpatialTransferWorld(".", "World", "1.20.4 (3700)", MinecraftSavesPlugin.TransferLayout, "minecraft:overworld", bounds, "1", ["session.lock"]);
+        var world = new SpatialTransferWorld(".", "World", "", compatibility, "minecraft:overworld", bounds, "1", ["session.lock"]);
         return new(Guid.NewGuid(), provider.PolicyVersion, new("source", world, new TransferView(source)), new("target", world, new TransferView(target)),
             [new(bounds, replace)]);
     }
@@ -155,22 +216,58 @@ public sealed partial class SemanticMergeTests
 
 public sealed partial class V3VerticalSliceTests
 {
+    public static IEnumerable<object[]> PreviewTransferVersions => SurfaceReader.SupportedVersions.Order().Select(version => new object[] { version });
+
     [TestMethod]
-    public async Task StandaloneInspectionAndGuardRequireTheObservedOfflineVanillaWorld()
+    [DynamicData(nameof(PreviewTransferVersions))]
+    public async Task StandaloneInspectionAcceptsEachPreviewVersion(int version)
     {
-        using var world = CreateStoppedWorld(3700);
-        var root = world.WorldPath;
+        using var world = CreateStoppedWorld(version);
+        var fixture = Activate();
+        var cap = (IStandaloneSpatialTransferCapability)fixture.Plugin;
+        var description = (await cap.InspectInputAsync(world.WorldPath, fixture.Invocation)).Single();
+        Assert.IsTrue(MinecraftSavesPlugin.TryGetTransferVersion(description.Compatibility, out var transferVersion));
+        Assert.AreEqual(version, transferVersion);
+    }
+
+    [TestMethod]
+    public async Task StandaloneInspectionRejectsUnknownVersionsAndAmbiguousOverworlds()
+    {
+        using var unsupported = CreateStoppedWorld(2859);
+        using var ambiguous = CreateStoppedWorld(4786);
+        var legacy = Path.Combine(ambiguous.WorldPath, "region");
+        Directory.CreateDirectory(legacy);
+        File.WriteAllBytes(Path.Combine(legacy, "r.0.0.mca"), new byte[8192]);
+        var fixture = Activate();
+        var cap = (IStandaloneSpatialTransferCapability)fixture.Plugin;
+        Assert.AreEqual("", (await cap.InspectInputAsync(unsupported.WorldPath, fixture.Invocation)).Single().Compatibility);
+        Assert.AreEqual("", (await cap.InspectInputAsync(ambiguous.WorldPath, fixture.Invocation)).Single().Compatibility);
+    }
+
+    [TestMethod]
+    public async Task StandaloneInspectionAndGuardAllowWorldsWithDifferentConfigurations()
+    {
+        using var source = CreateStoppedWorld(5023);
+        using var target = CreateStoppedWorld(5023);
+        var root = source.WorldPath;
         var path = Path.Combine(root, "level.dat");
         var level = new NbtFile(path);
         var data = (NbtCompound)level.RootTag["Data"]!;
-        data.Add(new NbtCompound("WorldGenSettings") { new NbtLong("seed", 123), new NbtCompound("dimensions")
-            { new NbtCompound("minecraft:overworld") { new NbtString("type", "minecraft:overworld"),
-                new NbtCompound("generator") { new NbtString("type", "minecraft:flat") } } } });
+        ((NbtByte)data["WasModded"]!).Value = 1;
+        ((NbtList)data["ServerBrands"]!).Add(new NbtString(null, "fabric"));
+        ((NbtList)((NbtCompound)data["DataPacks"]!)["Enabled"]!).Add(new NbtString(null, "file/custom"));
+        data.Add(new NbtCompound("Version") { new NbtString("Name", "26.3") });
         level.SaveToFile(path, NbtCompression.GZip);
+        var custom = Path.Combine(root, "dimensions", "example", "moon", "region");
+        Directory.CreateDirectory(custom);
+        File.WriteAllBytes(Path.Combine(custom, "r.0.0.mca"), new byte[8192]);
         var fixture = Activate();
         var cap = (IStandaloneSpatialTransferCapability)fixture.Plugin;
-        var description = (await cap.InspectInputAsync(root, fixture.Invocation)).Single();
+        var description = (await cap.InspectInputAsync(Path.GetDirectoryName(root)!, fixture.Invocation)).Single();
+        var targetDescription = (await cap.InspectInputAsync(Path.GetDirectoryName(target.WorldPath)!, fixture.Invocation)).Single();
         Assert.IsFalse(string.IsNullOrEmpty(description.Compatibility));
+        Assert.AreEqual(description.Compatibility, targetDescription.Compatibility);
+        Assert.AreEqual("26.3 (5023)", description.Version);
         var check = await cap.AcquireInputAsync(root, description, fixture.Invocation);
         Assert.AreEqual(StoppedSourceState.Stopped, check.Check.State);
         await using (var guard = check.Lease!)
@@ -181,8 +278,5 @@ public sealed partial class V3VerticalSliceTests
         File.Delete(Path.Combine(root, "session.lock"));
         Assert.IsNull((await cap.AcquireInputAsync(root, description, fixture.Invocation)).Lease);
         Assert.IsFalse(File.Exists(Path.Combine(root, "session.lock")));
-        ((NbtByte)data["WasModded"]!).Value = 1;
-        level.SaveToFile(path, NbtCompression.GZip);
-        Assert.AreEqual("", (await cap.InspectInputAsync(root, fixture.Invocation)).Single().Compatibility);
     }
 }

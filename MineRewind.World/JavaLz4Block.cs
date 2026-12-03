@@ -4,7 +4,7 @@ using K4os.Compression.LZ4;
 
 namespace MineRewind.World;
 
-/// <summary>Java LZ4Block framing (not the standard LZ4 frame format). Preview-only bounded decoding.</summary>
+/// <summary>Bounded decoding for Java's LZ4Block framing.</summary>
 internal static class JavaLz4Block
 {
     // https://github.com/lz4/lz4-java/blob/master/src/java/net/jpountz/lz4/LZ4BlockInputStream.java
@@ -43,7 +43,9 @@ internal static class JavaLz4Block
                 }
                 catch (ArgumentException ex) { throw new InvalidDataException("Invalid LZ4Block payload.", ex); }
             }
-            if (XxHash32.HashToUInt32(decoded, unchecked((int)0x9747b28c)) != checksum)
+            var hash = XxHash32.HashToUInt32(decoded, unchecked((int)0x9747b28c));
+            // LZ4BlockOutputStream's default Checksum view stores the low 28 bits.
+            if (checksum != (hash & 0x0FFFFFFFu) && checksum != hash)
                 throw new InvalidDataException("LZ4Block checksum mismatch.");
             token.ThrowIfCancellationRequested();
             output.Write(decoded);
