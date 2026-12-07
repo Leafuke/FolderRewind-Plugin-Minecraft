@@ -14,6 +14,7 @@ public sealed partial class MinecraftSavesPlugin
         private readonly SemaphoreSlim _gate = new(1);
         private readonly Dictionary<Guid, Freeze> _freezes = [];
         private readonly Dictionary<Guid, CopyWorldReadGuard> _copyGuards = [];
+        private readonly Dictionary<Guid, PluginDiagnostic> _uncoordinatedCopies = [];
         private readonly Dictionary<Guid, string> _sealFailures = [];
         private readonly HashSet<Guid> _sealed = [];
         private readonly List<PluginDiagnostic> _diagnostics = [];
@@ -41,7 +42,8 @@ public sealed partial class MinecraftSavesPlugin
                     existing.Validate(context.OperationCancellation);
                     var freeze = _freezes.GetValueOrDefault(folder.FolderId);
                     if (freeze?.Deadline.IsCancellationRequested == true) return Uncoordinated("minerewind.coordination_window_expired");
-                    return Lease(freeze);
+                    return _uncoordinatedCopies.TryGetValue(folder.FolderId, out var warning)
+                        ? Lease(diagnostics: [warning]) : Lease(freeze);
                 }
                 var observed = BackupRunSession.Observe(source, context.OperationCancellation);
                 if (observed.Issues.Any(i => i.Code == "primary_metadata_missing"))
@@ -63,7 +65,7 @@ public sealed partial class MinecraftSavesPlugin
                 }
                 if (active.Length == 0 && !_freezes.ContainsKey(folder.FolderId)) return Lease();
                 if (active.Length != 1) return Uncoordinated("minerewind.consistency_multiple_active_worlds");
-                if (steps is null) return Uncoordinated("minerewind.consistency_save_timeout");
+                if (steps is null) return Uncoordinated("minerewind.consistency_raw_source");
                 string world;
                 try { world = PhysicalWorldDirectory.Resolve(active[0].World.Path); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -87,6 +89,21 @@ public sealed partial class MinecraftSavesPlugin
                     {
                         return Uncoordinated("minerewind.consistency_save_timeout");
                     }
+                    if (result.StepId == Guid.Empty && result.Outcome == "unavailable")
+                    {
+                        if (!folderCopy) return Uncoordinated("minerewind.consistency_raw_source");
+                        // The Host only returns this receipt for a desktop copy that allows a disk-only read.
+                        if (!active[0].World.HasPrimaryMetadata) return Uncoordinated("minerewind.primary_metadata_missing");
+                        pending!.RequirePrimaryMetadata(active[0].World.Path);
+                        var parent = PhysicalWorldDirectory.Resolve(folder.Path);
+                        var relative = Path.GetRelativePath(parent, world).Replace('\\', '/');
+                        if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith("../", StringComparison.Ordinal))
+                            return Uncoordinated("minerewind.world_identity_unresolved");
+                        var diagnostic = AddDiagnostic(folder.FolderId, "minerewind.consistency_raw_source",
+                            DiagnosticSeverity.Warning, relative);
+                        _uncoordinatedCopies.Add(folder.FolderId, diagnostic);
+                        return Lease(diagnostics: [diagnostic]);
+                    }
                     if (result.StepId == Guid.Empty || result.Outcome != "frozen")
                         return Uncoordinated("minerewind.consistency_save_timeout");
                     held = new(world, result.StepId, started, deadline);
@@ -100,14 +117,14 @@ public sealed partial class MinecraftSavesPlugin
             }
             finally { pending?.Dispose(); _gate.Release(); }
 
-            IConsistencyLease Lease(Freeze? freeze = null)
+            IConsistencyLease Lease(Freeze? freeze = null, IReadOnlyList<PluginDiagnostic>? diagnostics = null)
             {
                 if (pending is not null)
                 {
                     _copyGuards.Add(folder.FolderId, pending);
                     pending = null;
                 }
-                return new MinecraftConsistencyLease(folder.Path, [])
+                return new MinecraftConsistencyLease(folder.Path, diagnostics ?? [])
                 {
                     LiveReadDeadline = freeze?.Deadline.Token ?? default,
                     CaptureCancellation = run.Intent == ConsistencyIntent.Require ? freeze?.Deadline.Token ?? default : default
@@ -126,6 +143,7 @@ public sealed partial class MinecraftSavesPlugin
             {
                 ObjectDisposedException.ThrowIf(_closed, this);
                 if (!_sealed.Add(folderId)) return _sealFailures.TryGetValue(folderId, out var prior) ? EvidenceLost(folderId, prior) : [];
+                _uncoordinatedCopies.Remove(folderId);
                 var copyEvidenceLost = folderCopy;
                 if (_copyGuards.Remove(folderId, out var guard))
                 {
@@ -178,14 +196,15 @@ public sealed partial class MinecraftSavesPlugin
             return [diagnostic];
         }
 
-        private PluginDiagnostic AddDiagnostic(Guid folderId, string code, DiagnosticSeverity severity)
+        private PluginDiagnostic AddDiagnostic(Guid folderId, string code, DiagnosticSeverity severity, string? liveWorld = null)
         {
             var id = folderId.ToString("D");
             lock (_diagnostics)
             {
                 var existing = _diagnostics.FirstOrDefault(d => d.Code == code && d.Arguments.GetValueOrDefault("folderId") == id);
                 if (existing is not null) return existing;
-                var diagnostic = Diagnostic(code, severity, "BackupConsistency", ("folderId", id));
+                var diagnostic = liveWorld is null ? Diagnostic(code, severity, "BackupConsistency", ("folderId", id))
+                    : Diagnostic(code, severity, "BackupConsistency", ("folderId", id), ("relativeWorldPath", liveWorld));
                 _diagnostics.Add(diagnostic);
                 return diagnostic;
             }
@@ -207,6 +226,7 @@ public sealed partial class MinecraftSavesPlugin
                 _closed = true;
                 foreach (var guard in _copyGuards.Values) guard.Dispose();
                 _copyGuards.Clear();
+                _uncoordinatedCopies.Clear();
                 using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 foreach (var (folderId, held) in _freezes)
                 {
@@ -235,6 +255,7 @@ public sealed partial class MinecraftSavesPlugin
             private readonly BackupCoordinationSource _source;
             private readonly HashSet<string> _worlds;
             private readonly List<MinecraftStoppedWorldLock> _held = [];
+            private string? _worldRequiringPrimaryMetadata;
 
             internal CopyWorldReadGuard(MinecraftSavesPlugin plugin, BackupCoordinationSource source,
                 IReadOnlyList<ObservedWorld> worlds, IEnumerable<string> offline, CancellationToken token)
@@ -258,8 +279,13 @@ public sealed partial class MinecraftSavesPlugin
                 var current = BackupRunSession.Observe(_source, token);
                 if (!current.IsComplete || !_worlds.SetEquals(current.Worlds.Select(w => w.Path)))
                     throw new IOException("The worlds within the protected source boundary changed.");
+                if (_worldRequiringPrimaryMetadata is { } path && !current.Worlds.Any(w => w.HasPrimaryMetadata
+                    && string.Equals(w.Path, path, StringComparison.OrdinalIgnoreCase)))
+                    throw new IOException("The running world is missing level.dat.");
                 foreach (var guard in _held) guard.RequireHeld();
             }
+
+            internal void RequirePrimaryMetadata(string path) => _worldRequiringPrimaryMetadata = path;
 
             public void Dispose()
             {

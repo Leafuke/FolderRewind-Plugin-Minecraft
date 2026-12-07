@@ -62,6 +62,47 @@ public sealed partial class V3VerticalSliceTests
     }
 
     [TestMethod]
+    [DataRow("unavailable", true, true)]
+    [DataRow("unavailable", false, false)]
+    [DataRow("expired", true, false)]
+    public async Task FolderCopyUsesDiskOnlyEvidenceOnlyWhenTheHostDidNotPublishASave(string outcome, bool hasPrimary, bool canRead)
+    {
+        using var world = TemporaryWorld.Create();
+        using var live = world.AcquireSessionLock();
+        if (!hasPrimary) File.Move(Path.Combine(world.WorldPath, "level.dat"), Path.Combine(world.WorldPath, "level.dat_old"));
+        var saves = Path.GetDirectoryName(world.WorldPath)!;
+        var offline = Directory.CreateDirectory(Path.Combine(saves, "Other")).FullName;
+        File.WriteAllText(Path.Combine(offline, "level.dat"), "offline");
+        var marker = Path.Combine(offline, "session.lock");
+        File.WriteAllBytes(marker, [0]);
+        var (config, folder) = Snapshots(saves);
+        var fixture = Activate();
+        var actions = new List<string>();
+        var invocation = fixture.Invocation with { CorrelatedSteps = new PeerSteps((_, _, _, action, _) =>
+        {
+            actions.Add(action);
+            return new(Guid.Empty, outcome);
+        }) };
+        var request = new BackupRunCoordinationRequest(Guid.NewGuid(), config, [new(folder, new WholeSource())], ConsistencyIntent.Require);
+        await using var run = await fixture.Plugin.CreateFolderCopySessionAsync(request, invocation);
+        var acquire = new BackupConsistencyRequest(config, folder, ConsistencyIntent.Require) { CoordinationOnly = true };
+        if (canRead)
+        {
+            await using var lease = await run.AcquireSourceAsync(acquire, invocation);
+            var warning = lease.Diagnostics.Single(d => d.Code == "minerewind.consistency_raw_source");
+            Assert.AreEqual(DiagnosticSeverity.Warning, warning.Severity);
+            Assert.AreEqual("World", warning.Arguments["relativeWorldPath"]);
+            await using (var retry = await run.AcquireSourceAsync(acquire, invocation))
+                Assert.AreSame(warning, retry.Diagnostics.Single(d => d.Code == warning.Code));
+            Assert.Throws<IOException>(() => AttemptGameOpen(marker));
+            Assert.IsEmpty(await ((IAsyncSourceReadCompletion)run).ReportSourceReadCompletedAsync(folder.FolderId, default));
+        }
+        else await Assert.ThrowsAsync<IOException>(async () => await run.AcquireSourceAsync(acquire, invocation));
+        AttemptGameOpen(marker);
+        CollectionAssert.AreEqual(new[] { "saveAndFreeze" }, actions);
+    }
+
+    [TestMethod]
     public async Task AbandonedFolderCopyReleasesOfflineGuardsAndLegacyRunsKeepTheirExistingPolicy()
     {
         using var world = TemporaryWorld.Create();

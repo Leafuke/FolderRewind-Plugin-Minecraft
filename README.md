@@ -2,7 +2,7 @@
 
 为 [FolderRewind](https://github.com/Leafuke/FolderRewind) 提供 Minecraft 存档备份增强功能，重点覆盖热备份、热还原、自动发现世界存档，以及从现有配置识别 `.minecraft` 实例并创建配置。
 
-当前源码版本为 **1.11.0**，要求 Host 支持 **Plugin API 3.25 / Abstractions 3.25.0**，程序集身份保持 `3.0.0.0`。本地开发使用有来源记录的精确 SDK 候选包。
+当前源码版本为 **1.11.1**，要求 Host 支持 **Plugin API 3.25 / Abstractions 3.25.0**，程序集身份保持 `3.0.0.0`。本地开发使用有来源记录的精确 SDK 候选包。
 
 有效的布局、格式、读取与构建约束见 [工程规范索引](docs/README.md)。
 
@@ -181,6 +181,6 @@ dotnet test MineRewind.World.Tests/MineRewind.World.Tests.csproj -c Release --no
 dotnet msbuild MineRewind/MineRewind.csproj /t:PackFrPlugin /p:Configuration=Release
 ```
 
-输出为 `artifacts/MineRewind-1.11.0.frplugin` 与同名 `.sha256`。打包器检查产品版本、入口架构、API 和固定载荷，包内通过 `contract-source.json` 记录 SDK 来源。
+输出为 `artifacts/MineRewind-1.11.1.frplugin` 与同名 `.sha256`。打包器检查产品版本、入口架构、API 和固定载荷，包内通过 `contract-source.json` 记录 SDK 来源。
 
 隔离候选构建使用独立 NuGet 配置与包缓存，并显式设置 `ContractProvenance=<绝对路径/*.candidate.json>` 和 `AllowDevelopmentContract=true`。正式打包要求来源清单中的 SDK 版本与项目和 manifest 一致。

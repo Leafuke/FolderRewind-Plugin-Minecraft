@@ -36,10 +36,18 @@ public sealed partial class V3VerticalSliceTests
         Assert.IsFalse(exact.Targets.Single(t => t.ConfigId == direct.ConfigId).IsContainer);
         Assert.IsTrue(exact.Targets.Single(t => t.ConfigId == "container").IsContainer);
 
-        fixture.Services.Configs.QueryResults.Add(Snapshots(Path.Combine(world.WorldPath, "missing-source")).Config);
-        var incomplete = await fixture.Plugin.MatchAsync(world.WorldPath, fixture.Invocation);
-        Assert.IsFalse(incomplete.Complete);
-        Assert.IsEmpty(incomplete.Targets);
+        var missing = Snapshots(Path.Combine(world.WorldPath, "missing-source")).Config;
+        fixture.Services.Configs.QueryResults.Insert(0, missing);
+        fixture.Services.Configs.QueryResults.Add(missing with { ConfigId = "offline" });
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(world.WorldPath)!, "server.properties"), "level-name=../missing");
+        var withUnavailableSources = await fixture.Plugin.MatchAsync(world.WorldPath, fixture.Invocation);
+        Assert.IsTrue(withUnavailableSources.Complete);
+        CollectionAssert.AreEqual(exact.Targets.ToArray(), withUnavailableSources.Targets.ToArray());
+
+        File.Delete(Path.Combine(world.WorldPath, "level.dat"));
+        var unverifiedWorld = await fixture.Plugin.MatchAsync(world.WorldPath, fixture.Invocation);
+        Assert.IsFalse(unverifiedWorld.Complete);
+        Assert.IsEmpty(unverifiedWorld.Targets);
     }
 
     [TestMethod]
