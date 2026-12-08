@@ -3,10 +3,13 @@ using fNbt;
 
 namespace MineRewind.World;
 
-internal sealed record NbtReadLimits(int InputBytes, int DecodedBytes)
+internal sealed record NbtReadLimits(int InputBytes, int DecodedBytes, int MaxDepth = 64, int MaxTags = 100_000)
 {
     internal static NbtReadLimits Display { get; } = new(16 * 1024 * 1024, 16 * 1024 * 1024);
     internal static NbtReadLimits Preservation { get; } = new(64 * 1024 * 1024, 64 * 1024 * 1024);
+    /// <summary>Validates a world file as a whole while projecting only a handful of top-level fields.
+    /// World data embeds the player, so its structural ceiling sits well above a display projection.</summary>
+    internal static NbtReadLimits Capture { get; } = new(16 * 1024 * 1024, 16 * 1024 * 1024, 256, 1_000_000);
 }
 
 /// <summary>Validates before allocating tag arrays. Neither compression nor object parsing can bypass cancellation.</summary>
@@ -25,7 +28,7 @@ internal static class BoundedNbtReader
         while (reader.ReadToFollowing())
         {
             token.ThrowIfCancellationRequested();
-            if (reader.Depth > 64 || reader.TagsRead > 100_000
+            if (reader.Depth > limits.MaxDepth || reader.TagsRead > limits.MaxTags
                 || reader.HasLength && (reader.TagLength < 0 || reader.TagLength > 1_048_576))
                 throw new InvalidDataException("NBT structure exceeds its read budget.");
         }
