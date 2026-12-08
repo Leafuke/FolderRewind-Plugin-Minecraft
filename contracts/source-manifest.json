@@ -5,92 +5,92 @@
   "assemblyVersion": "3.0.0.0",
   "sourceCommit": "67943b487072eee274ce72528bfde76388482308",
   "sourceState": "committed",
-  "sourceDigestSha256": "f7fde9d64faf0cf13b47f4a9ae7e55c51baee24d743799a457fe250b757160e4",
+  "sourceDigestSha256": "93d570d0ef3caa05bf634a0d599ca0665ce41f964b7b9ebd097ac5e8505e329a",
   "sourceDigestEncoding": "SHA256 of UTF-8 compact JSON entries ordered by filename; hashes cover committed source file bytes",
   "sources": [
     {
       "path": "src/FolderRewind.Plugin.Abstractions/ArtifactIncremental.cs",
-      "sha256": "a3021ffe5c3ac0eac6fdd276fdb5ff9115ad2527f54fe063aa968bb6353c64a8"
+      "sha256": "ebc8358f797e671c89c849fc12b185b491da5d19b2499f0b48e0e8dd2ca450ad"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/Artifacts.cs",
-      "sha256": "12b55e0dbc932ec9db5c0b6322bf50963a4a60833026926d22f2537284b3a992"
+      "sha256": "8ae951afa02dacdcd19f11ae10219407cd39d99425c03ed4d1a5032cdd6e4f63"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/BackupRunCoordination.cs",
-      "sha256": "4b561cf20a3cf1b0eb179f40b07d6b7522f524ff9eb683674c22f51f09c06bd5"
+      "sha256": "edae225103405fc346f5b70ef9ead2d1055c7bba83394c0c6aad53eee616dc04"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/Capabilities.cs",
-      "sha256": "b96b7273b81e85efa01a4b20688abc75d97e9a89fdaa232db00a7210b840a13b"
+      "sha256": "c4631c9e827102967a83483c49130d97ac2166051d9bdce1f4aa0a239d5f1e56"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/CapturedSourceValidation.cs",
-      "sha256": "3a1087a66ab9707309a66fb98b8bf1c1007b0b10203ffc49db5e7da14a5b8ea2"
+      "sha256": "b3310962a4f60b64fc1fb9f2a7325e708f13a99963b83f85397f5ad2671c5e5f"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/CorrelatedOperations.cs",
-      "sha256": "46b96450d785cba48b263293f4353f437934664e570132362384afaf9d44672f"
+      "sha256": "58abc1260490e14e667dab727ffba98b91ce1a928a96f3772413f72e487a4330"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/FolderRewind.Plugin.Abstractions.csproj",
-      "sha256": "a7c78ce02eaba4de3232989113a0b788747d8ef3c6e61c34ef76ef736e92063b"
+      "sha256": "7ca4bb1459946262585daa5e2a22e72d053688243af4fe9c823ac0cfa7aaf3cf"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/Identifiers.cs",
-      "sha256": "3f52a3b1a7fdb5255b99fd3efae1beddead304989505527d04f6eba450febe27"
+      "sha256": "deb6c8d3f3aa4a13ac8d3e48efab66fde11b22939ca3992bc39b9e760faad6df"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/KnotLinkCoreCommands.cs",
-      "sha256": "8317c9f8edcc362e829bae7827a7f5bc440c3862073f7652780c9401b3287a5c"
+      "sha256": "87d19cbef8a522456d979e9bda609b0e98bb5a7b329a178a3e68f27d9532b833"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/Lifecycle.cs",
-      "sha256": "43abac171a440b68ab52ccd531d9abcf2063b1a7f22903a762f2530a1388f728"
+      "sha256": "ac042cd221bcccae10181031f650351362551ca0c0845af3e5925d0c0b3573a4"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/Manifest.cs",
-      "sha256": "8ce936e889d0e1c2e4251f2e2147c0bd28c9530513bb80c2a34dd7ccb477e005"
+      "sha256": "76ff126a5b12f3273ce82e5016131a071b72a6f707f6b7d0b11c022ea194360a"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/Merge.cs",
-      "sha256": "7bfe492f7193c401fa879af89023f5d47e9ef4514cd44b33b43a2eb29651d884"
+      "sha256": "826793468917be46a4c15293543fef05c3c832e801253c2f498bc2a96dfb4d96"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/MergeCoverage.cs",
-      "sha256": "69fb4dbbfa909065dc230d6dab6ce01154f7e0e1989bf930dcb5e0fa6a6b4b65"
+      "sha256": "206dc1c033fe116d80e7776c922e70e16edcb2af500a7f0b6cd5a1ae789aa220"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/PathFilterRule.cs",
-      "sha256": "638e8e8e62dcfe4aef3fb9f8873118553f2b620eff4eef5b2d51987ef33c5c48"
+      "sha256": "5d52452b30e56e99f144a2b28d78e8d180acfaaf76e7385d59bc9cafae0af890"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/PluginApi.cs",
-      "sha256": "0a13d31d5a80ef7e178bb1065fc004862e7375a7e9944fdf5818f68947e4bfed"
+      "sha256": "1c88a57f1940618a9cb171228599e8327e39faa8621660388ece472ee9e0f3cd"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/README.md",
-      "sha256": "de0faae9c05ee1ccc4baad917812d0aa07f76a24a7f271ee7c7d1e1e117af6bd"
+      "sha256": "9f370db51b8747458703fb3eaf07edd0997d413beaeb2baedf83477eb0826f61"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/Snapshots.cs",
-      "sha256": "ab7ef7eb03fdaf98f132f4da45c54c38b27fd4b8e10b121b5fafbaa87656bea3"
+      "sha256": "f0cd4fd645a9e0dbfc026f375c3d3d0686787c1485c9ab5515335369bb0e77a4"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/SpatialPreview.cs",
-      "sha256": "f90ae284734a6c66f3744fbb5d7a944e4bb302caaeacabf4afcd832e19eab83f"
+      "sha256": "a09181a5ab00b9c230702e21b0eab34573f8a9c92c5cf0705ebb6db03fb2e826"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/SpatialWorkspace.cs",
-      "sha256": "617039f28dde1cdede428bdb7ab668809f76080301c9ae2a4a07d96e6adf478d"
+      "sha256": "a8ba4bb47ddd86bc2b1186b709e222aa6bfd3e40722a76c074afe2ca00cc0a66"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/StandaloneSpatialTransfer.cs",
-      "sha256": "75d2fc17e6d7664e853d5e9b1e95a21ec43fe97af1e4db24260e9e931d45af03"
+      "sha256": "76faaa08f3a86a8d81abf12fe0be79e28c8cf37f8e0ac8faf6ae9f9ccc2e3777"
     },
     {
       "path": "src/FolderRewind.Plugin.Abstractions/StoppedSourceProtection.cs",
-      "sha256": "85ccdd67a928c17b871860ccfeee01eebdf5e99fe2ab3172ca6ba6ba53a73561"
+      "sha256": "a7e3c171aaf56e5d05b13b79b0e5ffa81f5a1f157795978d4f6a335c040369f5"
     }
   ],
   "packageSource": "https://api.nuget.org/v3-flatcontainer/folderrewind.plugin.abstractions/3.25.0/folderrewind.plugin.abstractions.3.25.0.nupkg",

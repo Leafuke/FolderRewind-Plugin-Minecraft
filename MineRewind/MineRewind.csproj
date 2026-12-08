@@ -16,17 +16,20 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\MineRewind.World\MineRewind.World.csproj" />
-    <PackageReference Include="FolderRewind.Plugin.Abstractions" Version="[$(PluginApiPackageVersion)]">
+    <PackageReference Include="FolderRewind.Plugin.Abstractions" Version="[$(PluginApiPackageVersion)]" GeneratePathProperty="true">
       <Private>false</Private>
     </PackageReference>
     <PackageReference Include="fNbt" Version="2.1.0" />
   </ItemGroup>
-  <Target Name="VerifyDevelopmentContract" BeforeTargets="CoreCompile" DependsOnTargets="ResolveReferences" Condition="'$(AllowDevelopmentContract)' == 'true' and '$(DesignTimeBuild)' != 'true'">
-    <ItemGroup><_ContractReference Include="@(ReferencePath->WithMetadataValue('Filename', 'FolderRewind.Plugin.Abstractions'))" /></ItemGroup>
-    <Error Condition="'@(_ContractReference)'==''" Text="Resolved SDK ReferencePath is missing." />
-    <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\..\tools\Verify-Contract.ps1&quot; -ReferencePath &quot;@(_ContractReference->'%(FullPath)')&quot; -EffectiveVersion &quot;$(Version)&quot; -EffectiveSdkVersion &quot;$(PluginApiPackageVersion)&quot; -Provenance &quot;$(ContractProvenance)&quot; -AllowDevelopmentContract true" />
+  <Target Name="VerifyResolvedContract" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <_ContractReference Include="@(ReferencePath->WithMetadataValue('NuGetPackageId', 'FolderRewind.Plugin.Abstractions'))" />
+    </ItemGroup>
+    <Error Condition="'@(_ContractReference->Count())' != '1' or '$(PkgFolderRewind_Plugin_Abstractions)' == ''" Text="Expected one resolved FolderRewind.Plugin.Abstractions reference and its package directory. Restore into an isolated NuGet cache." />
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="pwsh -NoProfile -NonInteractive -File &quot;$(MSBuildProjectDirectory)\..\tools\Verify-Contract.ps1&quot; -ReferencePath &quot;@(_ContractReference->'%(FullPath)')&quot; -PackageRoot &quot;$(PkgFolderRewind_Plugin_Abstractions)&quot; -EffectiveVersion &quot;$(Version)&quot; -EffectiveSdkVersion &quot;$(PluginApiPackageVersion)&quot; -Provenance &quot;$(ContractProvenance)&quot; -AllowDevelopmentContract &quot;$(AllowDevelopmentContract)&quot;" />
   </Target>
-  <Target Name="PackFrPlugin" DependsOnTargets="Build;VerifyDevelopmentContract">
+  <Target Name="VerifyDevelopmentContract" BeforeTargets="CoreCompile" DependsOnTargets="VerifyResolvedContract" Condition="'$(AllowDevelopmentContract)' == 'true' and '$(DesignTimeBuild)' != 'true'" />
+  <Target Name="PackFrPlugin" DependsOnTargets="VerifyResolvedContract;Build">
     <PropertyGroup>
       <FrPluginOutput Condition="'$(FrPluginOutput)'==''">$(MSBuildProjectDirectory)\..\artifacts\MineRewind-$(Version).frplugin</FrPluginOutput>
       <PluginPackStaging>$(MSBuildProjectDirectory)\..\artifacts\pack-staging\$([System.Guid]::NewGuid().ToString('N'))</PluginPackStaging>
