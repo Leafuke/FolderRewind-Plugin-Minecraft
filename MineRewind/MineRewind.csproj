@@ -8,7 +8,6 @@
     <Prefer32Bit>false</Prefer32Bit>
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <Version>1.11.1</Version>
     <PluginApiPackageVersion Condition="'$(PluginApiPackageVersion)'==''">3.25.0</PluginApiPackageVersion>
     <ContractProvenance Condition="'$(ContractProvenance)'==''">$(MSBuildProjectDirectory)\..\contracts\source-manifest.json</ContractProvenance>
@@ -44,10 +43,8 @@
     <RemoveDir Directories="$(PluginPackStaging)" />
   </Target>
   <ItemGroup>
-    <Compile Include="V3\**\*.cs" />
-    <Compile Include="NbtHelper.cs" />
-    <None Include="preview-dependencies.NOTICE.txt" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="manifest.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="settings.schema.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="preview-dependencies.NOTICE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="manifest.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="settings.schema.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
