@@ -80,7 +80,7 @@ internal static class MinecraftMetadataService
         {
             var relative = Path.GetRelativePath(request.Folder.Path, Path.Combine(world, "level.dat")).Replace('\\', '/');
             await using var input = await request.Source.OpenReadAsync(relative, token).ConfigureAwait(false);
-            var root = BoundedNbtReader.Read(input, NbtReadLimits.Display, token,
+            var root = BoundedNbtReader.Read(input, NbtReadLimits.Capture, token,
                 t => t.Name is null or "" or "Data" or "DataVersion" or "LevelName" or "GameType" or "LastPlayed").RootTag;
             var data = root["Data"] as NbtCompound ?? throw new InvalidDataException("Missing world Data compound.");
             return new([new CapturedVersionMetadata("minecraft.world", 1, JsonSerializer.SerializeToElement(new Dictionary<string, object?>
