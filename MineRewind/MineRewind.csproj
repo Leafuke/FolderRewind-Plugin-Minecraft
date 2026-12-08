@@ -13,6 +13,7 @@
     <ContractProvenance Condition="'$(ContractProvenance)'==''">$(MSBuildProjectDirectory)\..\contracts\source-manifest.json</ContractProvenance>
     <AllowDevelopmentContract Condition="'$(AllowDevelopmentContract)'==''">false</AllowDevelopmentContract>
     <PluginRestoreConfig Condition="'$(PluginRestoreConfig)'==''">$(MSBuildProjectDirectory)\..\NuGet.Config</PluginRestoreConfig>
+    <FrPluginOutput Condition="'$(FrPluginOutput)'==''">$(MSBuildProjectDirectory)\..\artifacts\packages\MineRewind-$(Version).frplugin</FrPluginOutput>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\MineRewind.World\MineRewind.World.csproj" />
@@ -31,7 +32,6 @@
   <Target Name="VerifyDevelopmentContract" BeforeTargets="CoreCompile" DependsOnTargets="VerifyResolvedContract" Condition="'$(AllowDevelopmentContract)' == 'true' and '$(DesignTimeBuild)' != 'true'" />
   <Target Name="PackFrPlugin" DependsOnTargets="VerifyResolvedContract;Build">
     <PropertyGroup>
-      <FrPluginOutput Condition="'$(FrPluginOutput)'==''">$(MSBuildProjectDirectory)\..\artifacts\MineRewind-$(Version).frplugin</FrPluginOutput>
       <PluginPackStaging>$(MSBuildProjectDirectory)\..\artifacts\pack-staging\$([System.Guid]::NewGuid().ToString('N'))</PluginPackStaging>
       <PluginPackAppData>$(MSBuildProjectDirectory)\..\artifacts\.pack-appdata</PluginPackAppData>
     </PropertyGroup>

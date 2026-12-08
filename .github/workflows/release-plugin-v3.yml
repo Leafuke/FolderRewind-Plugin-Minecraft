@@ -59,7 +59,9 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: MineRewind-frplugin
-          path: artifacts/MineRewind-*.frplugin*
+          path: |
+            artifacts/packages/MineRewind-*.frplugin
+            artifacts/packages/MineRewind-*.frplugin.sha256
           if-no-files-found: error
       - uses: actions/upload-artifact@v7.0.2
         if: always()

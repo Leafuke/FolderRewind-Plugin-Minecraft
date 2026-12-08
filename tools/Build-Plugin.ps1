@@ -4,7 +4,7 @@ param(
     [string]$NuGetConfig = (Join-Path $PSScriptRoot '../NuGet.Config'),
     [string]$Provenance = (Join-Path $PSScriptRoot '../contracts/source-manifest.json'),
     [string]$PackageCache,
-    [string]$EvidenceDirectory = (Join-Path $PSScriptRoot '../artifacts/validation'),
+    [string]$EvidenceDirectory = (Join-Path $PSScriptRoot '../artifacts/test-results'),
     [string]$PackageOutput,
     [switch]$Development
 )
@@ -32,16 +32,20 @@ try {
         Invoke-Checked $project (@('test', "$project/$project.csproj", '-c', $Configuration, '--no-build', '--no-restore',
             '--filter', 'TestCategory!=PerformanceBenchmark', '--logger', "trx;LogFileName=$project.trx", '--results-directory', $evidence) + $testProperties)
     }
-    $pack = @('msbuild', 'MineRewind/MineRewind.csproj', '/t:PackFrPlugin', "-p:Configuration=$Configuration", "-p:PluginRestoreConfig=$NuGetConfig") + $properties
-    if ($PackageOutput) { $pack += "-p:FrPluginOutput=$([IO.Path]::GetFullPath($PackageOutput))" }
-    Invoke-Checked 'pack' $pack
     $manifest = Get-Content MineRewind/manifest.json -Raw | ConvertFrom-Json
-    if (!$PackageOutput) { $PackageOutput = Join-Path $repo "artifacts/MineRewind-$($manifest.version).frplugin" }
+    $pack = @('msbuild', 'MineRewind/MineRewind.csproj', '/t:PackFrPlugin', "-p:Configuration=$Configuration", "-p:PluginRestoreConfig=$NuGetConfig") + $properties
+    if ($PackageOutput) {
+        $PackageOutput = [IO.Path]::GetFullPath($PackageOutput, $repo)
+        $pack += "-p:FrPluginOutput=$PackageOutput"
+    } else {
+        $PackageOutput = Join-Path $repo "artifacts/packages/MineRewind-$($manifest.version).frplugin"
+    }
+    Invoke-Checked 'pack' $pack
     $assets = 'MineRewind/obj/project.assets.json'
     Copy-Item -LiteralPath $assets -Destination (Join-Path $evidence 'project.assets.json')
     Copy-Item -LiteralPath $Provenance -Destination (Join-Path $evidence 'contract-source.json')
     [ordered]@{
-        pluginCommit=(& git rev-parse HEAD); pluginSourceDirty=[bool](& git status --porcelain -- MineRewind MineRewind.World tools Directory.Build.props Directory.Packages.props global.json)
+        pluginCommit=(& git rev-parse HEAD); pluginSourceDirty=[bool](& git status --porcelain -- MineRewind MineRewind.World tools contracts NuGet.Config Directory.Build.props Directory.Packages.props global.json)
         development=$Development.IsPresent; sdk=(& dotnet --version); configuration=$Configuration
         package=[IO.Path]::GetFullPath($PackageOutput); sha256=(Get-FileHash -LiteralPath $PackageOutput).Hash.ToLowerInvariant()
         nugetConfig=$NuGetConfig; nugetConfigSha256=(Get-FileHash -LiteralPath $NuGetConfig).Hash.ToLowerInvariant()
