@@ -30,6 +30,27 @@ public sealed class BoundedReadTests
         Assert.ThrowsExactly<InvalidDataException>(() => BoundedNbtReader.Read(data, NbtReadLimits.Display, default, _ => false));
     }
     [TestMethod]
+    public void CaptureProfileAcceptsWorldShapedDataThatExceedsTheDisplayBudget()
+    {
+        var deepRoot = new NbtCompound("");
+        var cursor = deepRoot;
+        for (var i = 0; i < 200; i++) { var next = new NbtCompound("child"); cursor.Add(next); cursor = next; }
+        var deepBytes = new NbtFile(deepRoot).SaveToBuffer(NbtCompression.None);
+        using (var rejected = new MemoryStream(deepBytes))
+            Assert.ThrowsExactly<InvalidDataException>(() => BoundedNbtReader.Read(rejected, NbtReadLimits.Display, default));
+        using (var accepted = new MemoryStream(deepBytes))
+            Assert.IsNotNull(BoundedNbtReader.Read(accepted, NbtReadLimits.Capture, default));
+
+        var items = new NbtTag[150_000];
+        for (var i = 0; i < items.Length; i++) items[i] = new NbtInt(i);
+        var wideBytes = new NbtFile(new NbtCompound("") { new NbtList("items", items) }).SaveToBuffer(NbtCompression.None);
+        using (var rejected = new MemoryStream(wideBytes))
+            Assert.ThrowsExactly<InvalidDataException>(() => BoundedNbtReader.Read(rejected, NbtReadLimits.Display, default));
+        using (var accepted = new MemoryStream(wideBytes))
+            Assert.IsNotNull(BoundedNbtReader.Read(accepted, NbtReadLimits.Capture, default));
+    }
+
+    [TestMethod]
     public void EmptyDirectoriesConsumeTheSameCallBudget()
     {
         var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "MineRewind.Budget", Guid.NewGuid().ToString("N"))).FullName;
