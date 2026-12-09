@@ -51,24 +51,8 @@ public sealed partial class MinecraftSavesPlugin
 
     public IReadOnlyList<string> ExcludedRuntimeFiles => ["session.lock"];
 
-    public async ValueTask<FolderMetadataResult> InspectFolderAsync(string worldRoot, PluginInvocationContext context)
-    {
-        var info = await MinecraftMetadataService.ReadWorldAsync(worldRoot, context.OperationCancellation);
-        if (info.Fields.Count == 0) return info;
-        try
-        {
-            var world = InspectTransferWorld(worldRoot, ".", context.OperationCancellation);
-            if (world.Compatibility.Length != 0) return info;
-            return info with { Diagnostics = [.. info.Diagnostics, Diagnostic("minerewind.preview.transfer_layout",
-                DiagnosticSeverity.Information, "SpatialPreview", ("en-US", "Terrain transfer does not support this data version, dimension layout or generator."),
-                ("zh-CN", "地形合并暂不支持此数据版本、维度布局或生成配置。"))] };
-        }
-        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or fNbt.NbtFormatException)
-        {
-            return info with { Diagnostics = [.. info.Diagnostics, Diagnostic("minerewind.preview.transfer_unreadable", DiagnosticSeverity.Warning,
-                "SpatialPreview", ("en-US", "Unable to read the environment for terrain transfer."), ("zh-CN", "无法读取地形合并所需的世界环境信息。"))] };
-        }
-    }
+    public ValueTask<FolderMetadataResult> InspectFolderAsync(string worldRoot, PluginInvocationContext context)
+        => MinecraftMetadataService.ReadWorldAsync(worldRoot, context.OperationCancellation);
 
     public ValueTask<StoppedSourceProtectionResult> ProtectComparisonInputAsync(string worldRoot, PluginInvocationContext context)
     {

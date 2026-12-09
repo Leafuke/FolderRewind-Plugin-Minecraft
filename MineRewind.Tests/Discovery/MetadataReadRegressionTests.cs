@@ -39,7 +39,8 @@ public sealed partial class V3VerticalSliceTests
         if (!locked) { stream.SetLength(16 * 1024 * 1024 + 1); stream.Flush(); }
         var result = await fixture.Plugin.ReadAsync(new(config, folder), fixture.Invocation);
         Assert.IsTrue(result.Fields.Any(f => f.Key == "regionFileCount"));
-        Assert.IsTrue(result.Diagnostics.Any(d => d.Code == "minerewind.metadata_level_dat_invalid" && d.Arguments.ContainsKey("zh-CN")));
+        var expectedCode = locked ? "minerewind.metadata_level_dat_invalid" : "minerewind.metadata_nbt_read_limit";
+        Assert.IsTrue(result.Diagnostics.Any(d => d.Code == expectedCode && d.Arguments.ContainsKey("zh-CN")));
     }
     [TestMethod]
     public async Task DisplaySkipsLinkedSubtreesButFixedPreviewRejectsThem()

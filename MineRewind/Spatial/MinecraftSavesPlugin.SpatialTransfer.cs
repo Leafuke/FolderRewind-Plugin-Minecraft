@@ -24,7 +24,7 @@ public sealed partial class MinecraftSavesPlugin : IStandaloneSpatialTransferCap
 
     private static SpatialTransferWorld InspectTransferWorld(string root, string relative, CancellationToken token)
     {
-        var metadata = WorldMetadataReader.Read(root, root, token, _ => { });
+        var metadata = WorldMetadataReader.Read(root, root, NbtReadLimits.Display, _ => { }, token);
         var layout = WorldLayoutReader.Read(root, root, true, token);
         var overworlds = layout.Dimensions.Where(d => d.Id == MinecraftPathGrammar.Overworld).ToArray();
         var regionKeys = overworlds

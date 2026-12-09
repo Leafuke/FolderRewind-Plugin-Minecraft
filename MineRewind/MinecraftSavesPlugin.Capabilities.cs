@@ -207,22 +207,6 @@ public sealed partial class MinecraftSavesPlugin
         return MinecraftMetadataService.ReadAsync(request, context);
     }
 
-    public ValueTask<IReadOnlyList<string>> GetRequiredSourcePathsAsync(
-        ConfigSnapshot config, FolderSnapshot folder, PluginInvocationContext context)
-    {
-        EnsureActivated();
-        ValidateKind(config.Kind);
-        var world = World.WorldLocator.ResolveForDisplay(folder.Path, context.OperationCancellation, new World.WorldScanBudget());
-        return ValueTask.FromResult<IReadOnlyList<string>>(world is null ? [] :
-            [Path.GetRelativePath(Path.GetFullPath(folder.Path), Path.Combine(world, "level.dat")).Replace('\\', '/')]);
-    }
-
-    public ValueTask<VersionMetadataCaptureResult> CaptureAsync(VersionMetadataCaptureRequest request, PluginInvocationContext context)
-    {
-        EnsureActivated(); ValidateKind(request.Config.Kind);
-        return MinecraftMetadataService.CaptureAsync(request, context);
-    }
-
     public ValueTask<PluginCommandResult> ExecuteAsync(
         string command,
         IReadOnlyDictionary<string, string> arguments,

@@ -17,7 +17,6 @@ public sealed partial class MinecraftSavesPlugin :
     IFilePolicyCapability,
     IBackupScopeCapability,
     IFolderMetadataCapability,
-    IVersionMetadataProviderCapability,
     IRestoreCoordinatorCapability,
     IRestoreStagingPreparationCapability,
     IPluginCommandCapability,

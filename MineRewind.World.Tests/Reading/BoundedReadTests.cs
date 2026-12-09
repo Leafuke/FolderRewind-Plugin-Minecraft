@@ -13,9 +13,11 @@ public sealed class BoundedReadTests
         var file = new NbtFile(new NbtCompound("") { new NbtByteArray("payload", new byte[8192]) });
         var encoded = file.SaveToBuffer(NbtCompression.GZip);
         using var tooLarge = new MemoryStream(encoded);
-        Assert.ThrowsExactly<InvalidDataException>(() => BoundedNbtReader.Read(tooLarge, new(1024, 1024), default));
+        Assert.AreEqual(NbtReadLimit.DecodedBytes,
+            Assert.ThrowsExactly<NbtReadLimitException>(() => BoundedNbtReader.Read(tooLarge, new(1024, 1024), default)).Kind);
         using var smallInput = new MemoryStream(encoded);
-        Assert.ThrowsExactly<InvalidDataException>(() => BoundedNbtReader.Read(smallInput, new(1, 16384), default));
+        Assert.AreEqual(NbtReadLimit.InputBytes,
+            Assert.ThrowsExactly<NbtReadLimitException>(() => BoundedNbtReader.Read(smallInput, new(1, 16384), default)).Kind);
         using var canceled = new MemoryStream(encoded);
         Assert.ThrowsExactly<OperationCanceledException>(() => BoundedNbtReader.Read(canceled, NbtReadLimits.Display, new(true)));
         using var valid = new MemoryStream(encoded);
@@ -27,7 +29,10 @@ public sealed class BoundedReadTests
         var root = new NbtCompound(""); var parent = root;
         for (var i = 0; i < 66; i++) { var next = new NbtCompound("child"); parent.Add(next); parent = next; }
         using var data = new MemoryStream(new NbtFile(root).SaveToBuffer(NbtCompression.None));
-        Assert.ThrowsExactly<InvalidDataException>(() => BoundedNbtReader.Read(data, NbtReadLimits.Display, default, _ => false));
+        Assert.AreEqual(NbtReadLimit.Depth,
+            Assert.ThrowsExactly<NbtReadLimitException>(() => BoundedNbtReader.Read(data, NbtReadLimits.Display, default, _ => false)).Kind);
+        data.Position = 0;
+        Assert.IsNotNull(BoundedNbtReader.Read(data, NbtReadLimits.WorldDetails, default, _ => false));
     }
     [TestMethod]
     public void EmptyDirectoriesConsumeTheSameCallBudget()
@@ -49,7 +54,8 @@ public sealed class BoundedReadTests
         for (var i = 0; i < 17; i++) root.Add(new NbtByteArray("array" + i, new byte[1024 * 1024]));
         var encoded = new NbtFile(root).SaveToBuffer(NbtCompression.GZip);
         using var display = new MemoryStream(encoded);
-        Assert.ThrowsExactly<InvalidDataException>(() => BoundedNbtReader.Read(display, NbtReadLimits.Display, default));
+        Assert.AreEqual(NbtReadLimit.DecodedBytes,
+            Assert.ThrowsExactly<NbtReadLimitException>(() => BoundedNbtReader.Read(display, NbtReadLimits.Display, default)).Kind);
         using var preservation = new MemoryStream(encoded);
         Assert.HasCount(17, BoundedNbtReader.Read(preservation, NbtReadLimits.Preservation, default).RootTag);
         using var cancellation = new CancellationTokenSource(); using var projection = new MemoryStream(encoded);

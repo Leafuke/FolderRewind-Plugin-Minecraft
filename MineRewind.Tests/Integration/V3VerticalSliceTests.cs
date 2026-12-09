@@ -420,48 +420,48 @@ public sealed partial class V3VerticalSliceTests
     }
 
     [TestMethod]
-    public async Task CaptureMetadataReadsHostStableViewInsteadOfMutatedLiveFolder()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task WorldDetailsReadComplexModdedLevelDat(bool standalone)
     {
         using var world = TemporaryWorld.Create();
-        WriteLegacyLevelDat(world.WorldPath, "Captured World", gameType: 1, seed: 8675309, xpLevel: 7);
-        var capturedLevelDat = File.ReadAllBytes(Path.Combine(world.WorldPath, "level.dat"));
-        WriteLegacyLevelDat(world.WorldPath, "Live World Changed", gameType: 0, seed: 1, xpLevel: 1);
+        WriteLegacyLevelDat(world.WorldPath, "Modded World", gameType: 1, seed: 8675309, xpLevel: 7,
+            configureData: data => AddModdedWorldData(data, depth: 102, listCount: 175_711));
         var fixture = Activate();
         var (config, folder) = Snapshots(world.WorldPath);
-        var source = new MemoryMetadataSourceView(new Dictionary<string, byte[]>
-        {
-            ["level.dat"] = capturedLevelDat
-        });
+        var result = standalone
+            ? await fixture.Plugin.InspectFolderAsync(world.WorldPath, fixture.Invocation)
+            : await fixture.Plugin.ReadAsync(new FolderMetadataRequest(config, folder), fixture.Invocation);
 
-        var result = await fixture.Plugin.CaptureAsync(
-            new VersionMetadataCaptureRequest(config, folder, source),
-            fixture.Invocation);
-
-        var metadata = result.Snapshots.Single();
-        Assert.AreEqual("minecraft.world", metadata.SchemaId);
-        Assert.AreEqual(1, metadata.SchemaVersion);
-        Assert.AreEqual("Captured World", metadata.Payload.GetProperty("levelName").GetString());
-        Assert.AreEqual(4321, metadata.Payload.GetProperty("dataVersion").GetInt32());
+        var fields = result.Fields.ToDictionary(field => field.Key, StringComparer.Ordinal);
+        Assert.AreEqual("Modded World", fields["worldName"].Value.Default);
+        Assert.AreEqual("创造模式", fields["gameMode"].Value.Translations["zh-CN"]);
+        Assert.AreEqual("4321", fields["dataVersion"].Value.Default);
+        Assert.AreEqual("8675309", fields["seed"].Value.Default);
         Assert.IsEmpty(result.Diagnostics);
     }
 
     [TestMethod]
-    public async Task CaptureMetadataFailureReturnsWarningWithoutEmptySnapshot()
+    [DataRow(129, 0, "nbt_depth_limit")]
+    [DataRow(2, 250_001, "nbt_tag_count_limit")]
+    [DataRow(0, 0, "level_dat_invalid")]
+    public async Task WorldDetailsExplainNbtReadFailuresAndKeepOtherFields(int depth, int listCount, string reason)
     {
         using var world = TemporaryWorld.Create();
+        if (depth == 0)
+            File.WriteAllText(Path.Combine(world.WorldPath, "level.dat"), "not NBT");
+        else
+            WriteLegacyLevelDat(world.WorldPath, "Modded World", gameType: 1, seed: 8675309, xpLevel: 7,
+                configureData: data => AddModdedWorldData(data, depth, listCount));
         var fixture = Activate();
-        var (config, folder) = Snapshots(world.WorldPath);
-        var source = new MemoryMetadataSourceView(new Dictionary<string, byte[]>
-        {
-            ["level.dat"] = [1, 2, 3]
-        });
+        var result = await fixture.Plugin.InspectFolderAsync(world.WorldPath, fixture.Invocation);
+        var diagnostic = result.Diagnostics.Single();
 
-        var result = await fixture.Plugin.CaptureAsync(
-            new VersionMetadataCaptureRequest(config, folder, source),
-            fixture.Invocation);
-
-        Assert.IsEmpty(result.Snapshots);
-        Assert.AreEqual(DiagnosticSeverity.Warning, result.Diagnostics.Single().Severity);
+        Assert.AreEqual("minerewind.metadata_" + reason, diagnostic.Code);
+        Assert.AreEqual(DiagnosticSeverity.Warning, diagnostic.Severity);
+        Assert.Contains("en-US", diagnostic.Arguments.Keys);
+        Assert.Contains("zh-CN", diagnostic.Arguments.Keys);
+        Assert.Contains("regionFileCount", result.Fields.Select(field => field.Key));
     }
 
     [TestMethod]
@@ -683,7 +683,8 @@ public sealed partial class V3VerticalSliceTests
         string levelName,
         int gameType,
         long seed,
-        int xpLevel)
+        int xpLevel,
+        Action<NbtCompound>? configureData = null)
     {
         var player = new NbtCompound("Player")
         {
@@ -707,24 +708,32 @@ public sealed partial class V3VerticalSliceTests
             new NbtInt("DataVersion", 4321),
             player
         };
+        configureData?.Invoke(data);
         var file = new NbtFile(new NbtCompound(string.Empty) { data });
         file.SaveToFile(Path.Combine(worldPath, "level.dat"), NbtCompression.GZip);
+    }
+
+    private static void AddModdedWorldData(NbtCompound data, int depth, int listCount)
+    {
+        var parent = data;
+        for (var currentDepth = 2; currentDepth < depth; currentDepth++)
+        {
+            var child = new NbtCompound("mod_data");
+            parent.Add(child);
+            parent = child;
+        }
+        if (listCount > 0)
+        {
+            var entries = new NbtList("mod_entries", NbtTagType.Int);
+            for (var entry = 0; entry < listCount; entry++) entries.Add(new NbtInt(entry));
+            data.Add(entries);
+        }
     }
 
     private sealed record ActivatedFixture(
         V3Plugin Plugin,
         FakeHostServices Services,
         PluginInvocationContext Invocation);
-
-    private sealed class MemoryMetadataSourceView(
-        IReadOnlyDictionary<string, byte[]> files) : IVersionMetadataSourceView
-    {
-        public ValueTask<Stream> OpenReadAsync(string relativePath, CancellationToken cancellationToken)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return ValueTask.FromResult<Stream>(new MemoryStream(files[relativePath], writable: false));
-        }
-    }
 
     private sealed class FakeActivationContext : IPluginActivationContext
     {

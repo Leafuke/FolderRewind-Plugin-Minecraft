@@ -70,31 +70,6 @@ public sealed partial class V3VerticalSliceTests
     }
 
     [TestMethod]
-    [DataRow("direct")]
-    [DataRow("saves")]
-    [DataRow("default-server")]
-    [DataRow("custom-server")]
-    public async Task MetadataReadsHostProvidedStableView(string layout)
-    {
-        using var temporary = TemporaryWorld.Create();
-        var (source, world) = CreateSnapshotLayout(temporary.Root, layout);
-        WriteLegacyLevelDat(world, "Captured", 1, 42, 7);
-        var fixture = Activate();
-        var (config, folder) = Snapshots(source);
-        await using var lease = await fixture.Plugin.AcquireAsync(new(config, folder, ConsistencyIntent.Require) { CoordinationOnly = true }, fixture.Invocation);
-        var stable = new MemoryMetadataSourceView(Directory.GetFiles(lease.SourcePath, "*", SearchOption.AllDirectories)
-            .ToDictionary(path => Path.GetRelativePath(lease.SourcePath, path).Replace('\\', '/'), File.ReadAllBytes));
-        WriteLegacyLevelDat(world, "Changed live world", 0, 99, 1);
-        var result = await fixture.Plugin.CaptureAsync(new(config, folder, stable), fixture.Invocation);
-        Assert.IsEmpty(result.Diagnostics);
-        Assert.AreEqual("Captured", result.Snapshots.Single().Payload.GetProperty("levelName").GetString());
-        var missing = await fixture.Plugin.CaptureAsync(new(config, folder,
-            new MemoryMetadataSourceView(new Dictionary<string, byte[]>())), fixture.Invocation);
-        Assert.IsEmpty(missing.Snapshots);
-        Assert.AreEqual("minerewind.version_metadata_read_failed", missing.Diagnostics.Single().Code);
-    }
-
-    [TestMethod]
     public async Task ServerBackupCoordinatesResolvedWorldAndKeepsServerRoot()
     {
         using var temporary = TemporaryWorld.Create();

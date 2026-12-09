@@ -86,7 +86,6 @@
     "backupScope",
     "backupConsistency",
     "folderMetadata",
-    "versionMetadataProvider",
     "restoreCoordinator",
     "restoreStagingPreparation",
     "pluginCommand",

@@ -29,8 +29,6 @@ public sealed partial class V3VerticalSliceTests
         Assert.AreEqual(world.WorldPath, lease.SourcePath);
         Assert.IsFalse(lease.IsStableSourceView);
         Assert.IsEmpty(lease.Diagnostics);
-        var required = await fixture.Plugin.GetRequiredSourcePathsAsync(config, folder, fixture.Invocation);
-        CollectionAssert.AreEqual(new[] { "level.dat" }, required.ToArray());
     }
 
     [TestMethod]

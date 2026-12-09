@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
 using FolderRewind.Plugin.Abstractions;
 using MineRewind.World;
 using fNbt;
@@ -48,8 +47,8 @@ internal static class MinecraftMetadataService
             fields.Add(Field("worldName", "World name", "世界名称", Path.GetFileName(world)));
             try
             {
-                var data = WorldMetadataReader.Read(source, world, token,
-                    _ => diagnostics.Add(Warning("field", "Some world metadata could not be read.", "部分世界信息无法读取。")));
+                var data = WorldMetadataReader.Read(source, world, NbtReadLimits.WorldDetails,
+                    _ => diagnostics.Add(Warning("field", "Some world metadata could not be read.", "部分世界信息无法读取。")), token);
                 fields[0] = Field("worldName", "World name", "世界名称", data.Name);
                 fields.Add(new("gameMode", Text("Game mode", "游戏模式"), data.GameType switch
                 { 0 => Text("Survival", "生存模式"), 1 => Text("Creative", "创造模式"), 2 => Text("Adventure", "冒险模式"), 3 => Text("Spectator", "旁观模式"), _ => Text("Unknown", "未知") }));
@@ -61,8 +60,20 @@ internal static class MinecraftMetadataService
                 fields.Add(Field("dataVersion", "Data version", "数据版本", data.DataVersion?.ToString(CultureInfo.InvariantCulture) ?? ""));
                 fields.Add(new("worldFormat", Text("Format", "存档格式"), data.NewFormat ? Text("Minecraft 26.1+", "Minecraft 26.1+") : Text("Legacy (< 26.1)", "旧版 (< 26.1)")));
             }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NbtFormatException or ArgumentException)
-            { diagnostics.Add(Warning("level_dat_invalid", "World metadata is unreadable or exceeds its read budget.", "世界信息无法读取或超出读取限额。")); }
+            catch (NbtReadLimitException error)
+            {
+                diagnostics.Add(error.Kind switch
+                {
+                    NbtReadLimit.Depth => Warning("nbt_depth_limit", $"World metadata exceeds the NBT depth limit of {error.Limit}.",
+                        $"世界信息的 NBT 嵌套层数超过 {error.Limit} 层。"),
+                    NbtReadLimit.TagCount => Warning("nbt_tag_count_limit", $"World metadata exceeds the NBT tag limit of {error.Limit}.",
+                        $"世界信息的 NBT 标签数超过 {error.Limit} 个。"),
+                    _ => Warning("nbt_read_limit", "World metadata exceeds the NBT size or collection limit.",
+                        "世界信息超出 NBT 大小或集合长度限制。")
+                });
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or NbtFormatException or ArgumentException)
+            { diagnostics.Add(Warning("level_dat_invalid", "World metadata could not be read.", "无法读取世界信息。")); }
         }
         else fields.Add(Field("worldCount", "Worlds", "世界数量", roots.Length.ToString(CultureInfo.InvariantCulture)));
         fields.Add(new("regionFileCount", Text("Region files", "区域文件数"), incomplete
@@ -70,28 +81,7 @@ internal static class MinecraftMetadataService
         token.ThrowIfCancellationRequested();
         return ValueTask.FromResult(new FolderMetadataResult(fields.AsReadOnly(), diagnostics.DistinctBy(d => d.Code).ToArray()));
     }
-    internal static async ValueTask<VersionMetadataCaptureResult> CaptureAsync(VersionMetadataCaptureRequest request, PluginInvocationContext context)
-    {
-        var token = context.OperationCancellation;
-        var budget = new WorldScanBudget();
-        var world = WorldLocator.ResolveForDisplay(request.Folder.Path, token, budget);
-        if (world is null) return new([], budget.Incomplete ? [Warning("scan", "Metadata discovery is incomplete.", "信息发现未完成。")] : []);
-        try
-        {
-            var relative = Path.GetRelativePath(request.Folder.Path, Path.Combine(world, "level.dat")).Replace('\\', '/');
-            await using var input = await request.Source.OpenReadAsync(relative, token).ConfigureAwait(false);
-            var root = BoundedNbtReader.Read(input, NbtReadLimits.Display, token,
-                t => t.Name is null or "" or "Data" or "DataVersion" or "LevelName" or "GameType" or "LastPlayed").RootTag;
-            var data = root["Data"] as NbtCompound ?? throw new InvalidDataException("Missing world Data compound.");
-            return new([new CapturedVersionMetadata("minecraft.world", 1, JsonSerializer.SerializeToElement(new Dictionary<string, object?>
-            { ["dataVersion"] = (data["DataVersion"] as NbtInt)?.Value, ["levelName"] = (data["LevelName"] as NbtString)?.Value,
-              ["gameType"] = (data["GameType"] as NbtInt)?.Value, ["lastPlayed"] = (data["LastPlayed"] as NbtLong)?.Value }))], []);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        { return new([], [new("minerewind.version_metadata_read_failed", DiagnosticSeverity.Warning, "VersionMetadata",
-            MinecraftSavesPlugin.PluginIdentity, Text("Version metadata could not be read from the captured input.", "无法从捕获输入读取版本信息。").Translations)]); }
-    }
+
     private static LocalizedText Text(string en, string zh) => new(en, new Dictionary<string, string> { ["en-US"] = en, ["zh-CN"] = zh });
     private static FolderMetadataField Field(string key, string en, string zh, string value) => new(key, Text(en, zh), Text(value, value));
     private static PluginDiagnostic Warning(string suffix, string en, string zh) => new("minerewind.metadata_" + suffix,

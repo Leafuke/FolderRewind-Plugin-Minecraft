@@ -7,11 +7,11 @@ internal sealed record WorldMetadata(string Name, int? GameType, string Seed, lo
 
 internal static class WorldMetadataReader
 {
-    internal static WorldMetadata Read(string source, string world, CancellationToken token, Action<string> warning)
+    internal static WorldMetadata Read(string source, string world, NbtReadLimits limits, Action<string> warning, CancellationToken token)
     {
         var inlinePlayer = false;
         using var input = Open(Path.Combine(world, "level.dat"));
-        var file = BoundedNbtReader.Read(input, NbtReadLimits.Display, token, tag =>
+        var file = BoundedNbtReader.Read(input, limits, token, tag =>
         {
             if (tag.Name == "Player") { inlinePlayer = true; return false; }
             return tag.Name is null or "" or "Data" or "DataVersion" or "Version" or "Name" or "LevelName" or "GameType" or "Time"
@@ -29,7 +29,7 @@ internal static class WorldMetadataReader
                 if (File.Exists(path))
                 {
                     using var settings = Open(path);
-                    var root = BoundedNbtReader.Read(settings, NbtReadLimits.Display, token, t => t.Name is null or "" or "data" or "seed").RootTag;
+                    var root = BoundedNbtReader.Read(settings, limits, token, t => t.Name is null or "" or "data" or "seed").RootTag;
                     seed = ((root["data"] as NbtCompound)?["seed"] as NbtLong)?.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
                 }
             }
