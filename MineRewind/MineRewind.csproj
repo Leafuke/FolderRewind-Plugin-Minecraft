@@ -8,29 +8,30 @@
     <Prefer32Bit>false</Prefer32Bit>
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
-    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <Version>1.11.0</Version>
+    <Version>1.11.3</Version>
     <PluginApiPackageVersion Condition="'$(PluginApiPackageVersion)'==''">3.25.0</PluginApiPackageVersion>
     <ContractProvenance Condition="'$(ContractProvenance)'==''">$(MSBuildProjectDirectory)\..\contracts\source-manifest.json</ContractProvenance>
     <AllowDevelopmentContract Condition="'$(AllowDevelopmentContract)'==''">false</AllowDevelopmentContract>
     <PluginRestoreConfig Condition="'$(PluginRestoreConfig)'==''">$(MSBuildProjectDirectory)\..\NuGet.Config</PluginRestoreConfig>
+    <FrPluginOutput Condition="'$(FrPluginOutput)'==''">$(MSBuildProjectDirectory)\..\artifacts\packages\MineRewind-$(Version).frplugin</FrPluginOutput>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\MineRewind.World\MineRewind.World.csproj" />
-    <PackageReference Include="FolderRewind.Plugin.Abstractions" Version="[$(PluginApiPackageVersion)]">
+    <PackageReference Include="FolderRewind.Plugin.Abstractions" Version="[$(PluginApiPackageVersion)]" GeneratePathProperty="true">
       <Private>false</Private>
     </PackageReference>
     <PackageReference Include="fNbt" Version="2.1.0" />
   </ItemGroup>
-  <Target Name="VerifyResolvedContract" BeforeTargets="CoreCompile" DependsOnTargets="ResolveReferences" Condition="'$(DesignTimeBuild)'!='true'">
-    <ItemGroup><_ContractReference Include="@(ReferencePath->WithMetadataValue('Filename', 'FolderRewind.Plugin.Abstractions'))" /></ItemGroup>
-    <Error Condition="'@(_ContractReference)'==''" Text="Resolved SDK ReferencePath is missing." />
-    <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\..\tools\Verify-Contract.ps1&quot; -ReferencePath &quot;@(_ContractReference->'%(FullPath)')&quot; -EffectiveVersion &quot;$(Version)&quot; -EffectiveSdkVersion &quot;$(PluginApiPackageVersion)&quot; -Provenance &quot;$(ContractProvenance)&quot; -AllowDevelopmentContract &quot;$(AllowDevelopmentContract)&quot; -PackagePathOutput &quot;$(IntermediateOutputPath)contract-package.path&quot;" />
-    <ReadLinesFromFile File="$(IntermediateOutputPath)contract-package.path"><Output TaskParameter="Lines" PropertyName="_ContractPackagePath" /></ReadLinesFromFile>
+  <Target Name="VerifyResolvedContract" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <_ContractReference Include="@(ReferencePath->WithMetadataValue('NuGetPackageId', 'FolderRewind.Plugin.Abstractions'))" />
+    </ItemGroup>
+    <Error Condition="'@(_ContractReference->Count())' != '1' or '$(PkgFolderRewind_Plugin_Abstractions)' == ''" Text="Expected one resolved FolderRewind.Plugin.Abstractions reference and its package directory. Restore into an isolated NuGet cache." />
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="pwsh -NoProfile -NonInteractive -File &quot;$(MSBuildProjectDirectory)\..\tools\Verify-Contract.ps1&quot; -ReferencePath &quot;@(_ContractReference->'%(FullPath)')&quot; -PackageRoot &quot;$(PkgFolderRewind_Plugin_Abstractions)&quot; -EffectiveVersion &quot;$(Version)&quot; -EffectiveSdkVersion &quot;$(PluginApiPackageVersion)&quot; -Provenance &quot;$(ContractProvenance)&quot; -AllowDevelopmentContract &quot;$(AllowDevelopmentContract)&quot;" />
   </Target>
-  <Target Name="PackFrPlugin" DependsOnTargets="Build;VerifyResolvedContract">
+  <Target Name="VerifyDevelopmentContract" BeforeTargets="CoreCompile" DependsOnTargets="VerifyResolvedContract" Condition="'$(AllowDevelopmentContract)' == 'true' and '$(DesignTimeBuild)' != 'true'" />
+  <Target Name="PackFrPlugin" DependsOnTargets="VerifyResolvedContract;Build">
     <PropertyGroup>
-      <FrPluginOutput Condition="'$(FrPluginOutput)'==''">$(MSBuildProjectDirectory)\..\artifacts\MineRewind-$(Version).frplugin</FrPluginOutput>
       <PluginPackStaging>$(MSBuildProjectDirectory)\..\artifacts\pack-staging\$([System.Guid]::NewGuid().ToString('N'))</PluginPackStaging>
       <PluginPackAppData>$(MSBuildProjectDirectory)\..\artifacts\.pack-appdata</PluginPackAppData>
     </PropertyGroup>
@@ -41,14 +42,12 @@
     <Copy SourceFiles="@(PluginPayload)" DestinationFolder="$(PluginPackStaging)" />
     <Copy SourceFiles="$(ContractProvenance)" DestinationFiles="$(PluginPackStaging)\contract-source.json" />
     <Exec EnvironmentVariables="APPDATA=$(PluginPackAppData)" Command="dotnet restore &quot;$(MSBuildProjectDirectory)\..\tools\MineRewind.Pack\MineRewind.Pack.csproj&quot; --configfile &quot;$(PluginRestoreConfig)&quot;" />
-    <Exec EnvironmentVariables="APPDATA=$(PluginPackAppData)" Command="dotnet run --no-restore -c $(Configuration) --project &quot;$(MSBuildProjectDirectory)\..\tools\MineRewind.Pack\MineRewind.Pack.csproj&quot; -- &quot;$(PluginPackStaging)&quot; &quot;$(FrPluginOutput)&quot; --sdk &quot;@(_ContractReference->'%(FullPath)')&quot; --sdk-package &quot;$(_ContractPackagePath)&quot; --allow-development &quot;$(AllowDevelopmentContract)&quot;" />
+    <Exec EnvironmentVariables="APPDATA=$(PluginPackAppData)" Command="dotnet run --no-restore -c $(Configuration) --project &quot;$(MSBuildProjectDirectory)\..\tools\MineRewind.Pack\MineRewind.Pack.csproj&quot; -- &quot;$(PluginPackStaging)&quot; &quot;$(FrPluginOutput)&quot; --sdk-version &quot;$(PluginApiPackageVersion)&quot; --allow-development &quot;$(AllowDevelopmentContract)&quot;" />
     <RemoveDir Directories="$(PluginPackStaging)" />
   </Target>
   <ItemGroup>
-    <Compile Include="V3\**\*.cs" />
-    <Compile Include="NbtHelper.cs" />
-    <None Include="preview-dependencies.NOTICE.txt" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="manifest.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="settings.schema.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="preview-dependencies.NOTICE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="manifest.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="settings.schema.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

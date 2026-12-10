@@ -61,7 +61,7 @@ BenchmarkDotNet.Artifacts/
 # .NET Core
 project.lock.json
 project.fragment.lock.json
-artifacts/
+/artifacts/
 
 # ASP.NET Scaffolding
 ScaffoldingReadMe.txt
@@ -363,6 +363,3 @@ MigrationBackup/
 FodyWeavers.xsd
 *.dll
 *.zip
-
-# Exact public contract input; version and hashes are pinned in source-manifest.json.
-!contracts/feed/FolderRewind.Plugin.Abstractions.3.18.0.nupkg

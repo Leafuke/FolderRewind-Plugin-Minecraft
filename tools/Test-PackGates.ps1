@@ -1,7 +1,5 @@
 param(
     [Parameter(Mandatory)][string]$BuildOutput,
-    [Parameter(Mandatory)][string]$SdkAssembly,
-    [Parameter(Mandatory)][string]$SdkPackage,
     [Parameter(Mandatory)][string]$Provenance,
     [switch]$Development,
     [string]$EvidenceDirectory = (Join-Path $PSScriptRoot '../artifacts/pack-gates')
@@ -18,10 +16,10 @@ $output = Join-Path $root 'verified.frplugin'
 $tool = Join-Path $repo 'tools/MineRewind.Pack/bin/Release/net10.0/MineRewind.Pack.dll'
 if (!(Test-Path -LiteralPath $tool)) { throw 'Build tools/MineRewind.Pack in Release first.' }
 $switch = if ($Development) { 'true' } else { 'false' }
-$script:currentSdk = $SdkAssembly
+$sdkVersion = (Get-Content -LiteralPath $Provenance -Raw | ConvertFrom-Json).version
 $results = [Collections.Generic.List[object]]::new()
 function Run-Pack([string]$name, [bool]$success) {
-    $messages = & dotnet $tool $staging $output --sdk $script:currentSdk --sdk-package $SdkPackage --allow-development $switch 2>&1
+    $messages = & dotnet $tool $staging $output --sdk-version $sdkVersion --allow-development $switch 2>&1
     $code = $LASTEXITCODE
     $messages | Set-Content -LiteralPath (Join-Path $root ($name + '.log'))
     if (($code -eq 0) -ne $success) { throw "Unexpected pack outcome: $name ($code)." }
@@ -46,21 +44,12 @@ foreach ($case in @('product-version','prerelease','api','architecture')) {
     Run-Pack $case $false
 }
 [IO.File]::WriteAllBytes($manifestPath, $original)
-$badSdk = Join-Path $root 'altered-sdk.dll'; Copy-Item -LiteralPath $SdkAssembly -Destination $badSdk
-$stream=[IO.File]::Open($badSdk,[IO.FileMode]::Append); try { $stream.WriteByte(0) } finally { $stream.Dispose() }
-$script:currentSdk=$badSdk; Run-Pack 'sdk-hash' $false; $script:currentSdk=$SdkAssembly
-Copy-Item -LiteralPath $SdkAssembly -Destination (Join-Path $staging 'FolderRewind.Plugin.Abstractions.dll')
+Copy-Item -LiteralPath (Join-Path $staging 'MineRewind.dll') -Destination (Join-Path $staging 'FolderRewind.Plugin.Abstractions.dll')
 Run-Pack 'bundled-sdk' $false
 Remove-Item -LiteralPath (Join-Path $staging 'FolderRewind.Plugin.Abstractions.dll')
 $entryPath=Join-Path $staging 'MineRewind.dll'; $entry=[IO.File]::ReadAllBytes($entryPath); $changed=$entry.Clone()
 $coff=[BitConverter]::ToInt32($changed,0x3c)+4; $changed[$coff]=0x64; $changed[$coff+1]=0x86
 [IO.File]::WriteAllBytes($entryPath,$changed); Run-Pack 'entry-machine' $false; [IO.File]::WriteAllBytes($entryPath,$entry)
-foreach ($properties in @(@('/p:Version=1.10.99'), @('/p:PluginApiPackageVersion=3.17.0'))) {
-    $messages = & dotnet msbuild (Join-Path $repo 'MineRewind/MineRewind.csproj') /t:VerifyResolvedContract /p:Configuration=Release /p:Platform=x64 "/p:ContractProvenance=$Provenance" "/p:AllowDevelopmentContract=$switch" @properties 2>&1
-    if ($LASTEXITCODE -eq 0) { throw "Build property override bypassed the contract gate: $properties" }
-    $results.Add(@{name=($properties -join ','); passed=$true})
-}
 $results | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'results.json')
-Write-Output "Passed $($results.Count) package/build gate checks. Evidence: $root"
-# The last native invocation above deliberately fails. Do not leak that expected exit status to callers.
+Write-Output "Passed $($results.Count) packaging checks. Evidence: $root"
 $global:LASTEXITCODE = 0

@@ -12,17 +12,21 @@ internal sealed record RegionAnalysis(RegionEntry Entry, IReadOnlyList<PayloadSl
 
 internal static class RegionCodec
 {
+    internal const string EmptyRegionWithoutHeader = "empty_region_without_header";
     public const int MaximumDecodedBytes = 16 * 1024 * 1024;
     // At most one fixed decoding buffer, plus two copy buffers and bounded NBT reader state.
     public const long BufferBudget = MaximumDecodedBytes + 4L * SemanticStreams.BufferSize + 8192;
     private static readonly byte[] HashPrefix = Encoding.UTF8.GetBytes("minerewind/opaque-nbt-bytes/1\0");
 
     public static RegionAnalysis Analyze(IReadOnlyWorldSource source, SourceFile info, Stream file,
-        RegionAddress address, IReadOnlySet<string> paths, CancellationToken token, RegionEntry? baseline = null)
+        RegionAddress address, IReadOnlySet<string> paths, CancellationToken token, RegionEntry? baseline = null,
+        bool allowEmptyRegion = false)
     {
         var chunks = new List<ChunkEntry>(); var payloads = new List<PayloadSlice>(); var diagnostics = new List<string>();
         var state = SemanticState.Present;
-        if (file.Length < 8192) return Failed(file.Length == 0 ? "empty_region_without_header" : "truncated_header", SemanticState.Corrupt);
+        if (allowEmptyRegion && file.Length == 0)
+            return new(new(info.RelativePath, address, "", SemanticState.Present, [], []), []);
+        if (file.Length < 8192) return Failed(file.Length == 0 ? EmptyRegionWithoutHeader : "truncated_header", SemanticState.Corrupt);
         file.Position = 0;
         var header = new byte[8192]; file.ReadExactly(header);
         var index = new AnvilRegionIndex(header, file.Length, info.LastWriteUtc);
