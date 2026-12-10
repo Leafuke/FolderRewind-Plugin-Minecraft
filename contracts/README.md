@@ -1,6 +1,6 @@
 # Public Host contract
 
-MineRewind 1.11.1 targets the published `FolderRewind.Plugin.Abstractions 3.25.0` / Plugin API 3.25 with assembly identity `3.0.0.0`. `source-manifest.json` records the Host source commit, source digest, public package URL, package SHA-256 and contract DLL SHA-256. The source hashes cover the committed Git blobs so that checkout line endings do not affect them.
+MineRewind 1.11.3 targets the published `FolderRewind.Plugin.Abstractions 3.25.0` / Plugin API 3.25 with assembly identity `3.0.0.0`. `source-manifest.json` records the Host source commit, source digest, public package URL, package SHA-256 and contract DLL SHA-256. The source hashes cover the committed Git blobs so that checkout line endings do not affect them.
 
 The release workflow restores the pinned SDK from NuGet.org into a dedicated package cache. `PackFrPlugin` verifies the restored NuGet archive, the DLL inside it and the DLL selected by MSBuild against the recorded hashes. After restore, `dotnet msbuild MineRewind/MineRewind.csproj -t:VerifyResolvedContract` runs the same check independently.
 

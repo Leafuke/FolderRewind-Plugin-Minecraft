@@ -20,4 +20,4 @@ MineRewind 为 [FolderRewind](https://github.com/Leafuke/FolderRewind) 提供 Mi
 
 脚本还原依赖、编译、运行两套测试并打包。`.frplugin` 和 `.sha256` 输出到 `artifacts/packages/`，日志和 TRX 写入 `artifacts/test-results/`。
 
-当前源码版本为 **1.11.1**，要求 **Plugin API 3.25 / Abstractions 3.25.0**。SDK 来源和候选构建见[契约说明](contracts/README.md)，布局和存档格式见[工程规范](docs/README.md)，发布步骤见[维护者发布指南](https://folderrewind.top/docs/architecture/releasing)。
+当前源码版本为 **1.11.3**，要求 **Plugin API 3.25 / Abstractions 3.25.0**。SDK 来源和候选构建见[契约说明](contracts/README.md)，布局和存档格式见[工程规范](docs/README.md)，发布步骤见[维护者发布指南](https://folderrewind.top/docs/architecture/releasing)。
