@@ -126,7 +126,7 @@ public sealed partial class IncrementalTests
     }
 
     [TestMethod]
-    public void OpaqueZeroAndPureDeletionDoNotInventChunkAbsence()
+    public void EmptyRegionAndPureDeletionPreserveOrphanExternalBytes()
     {
         var objects = new Objects();
         var first = Capture(new(new() { ["region/r.0.0.mca"] = Region(), ["region/c.5.6.mcc"] = [8] }), objects);

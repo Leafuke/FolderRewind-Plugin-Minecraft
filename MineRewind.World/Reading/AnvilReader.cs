@@ -91,8 +91,12 @@ public static class AnvilReader
     public static AnvilRegionIndex ReadRegionIndex(string sourceRoot, string path)
     {
         using var stream = Open(sourceRoot, path);
-        var header = new byte[8192]; stream.ReadExactly(header);
-        return new(header, stream.Length, File.GetLastWriteTimeUtc(path));
+        var before = (stream.Length, File.GetLastWriteTimeUtc(path));
+        var header = new byte[8192];
+        if (before.Length != 0) stream.ReadExactly(header);
+        if (before != (stream.Length, File.GetLastWriteTimeUtc(path)))
+            throw new IOException("Region changed while reading its header.");
+        return new(header, before.Length, before.Item2);
     }
 
     public static ChunkRecord Read(string sourceRoot, string path, ChunkKey key, CancellationToken token = default, AnvilRegionIndex? cachedIndex = null)
@@ -104,6 +108,12 @@ public static class AnvilReader
             {
                 using var file = Open(sourceRoot, path);
                 var before = (file.Length, File.GetLastWriteTimeUtc(path));
+                if (before.Length == 0)
+                {
+                    if (before == (file.Length, File.GetLastWriteTimeUtc(path))) return new(ChunkReadState.Absent, null);
+                    cachedIndex = null;
+                    continue;
+                }
                 var index = cachedIndex;
                 if (index is null || index.Length != before.Length || index.WriteTime != before.Item2)
                 {

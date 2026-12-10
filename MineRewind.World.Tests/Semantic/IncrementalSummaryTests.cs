@@ -7,6 +7,43 @@ namespace MineRewind.World.Tests;
 public sealed partial class IncrementalTests
 {
     [TestMethod]
+    public void KnownEmptyRegionUpdatesLegacyDiagnosticOnceAndKeepsOriginalRecipe()
+    {
+        const string path = "region/r.0.0.mca";
+        const string sidecar = "region/c.0.0.mcc";
+        var objects = new Objects();
+        var first = Capture(new(new() { ["level.dat"] = [1], [path] = [], [sidecar] = [2] }), objects);
+        var file = first.Files.Single(f => f.Path == path);
+        Assert.IsFalse(file.SemanticSummary!.HasWarnings);
+        var index = WorldIncrementalFormat.Read<RegionEntry>(objects, file.Index!, default);
+        Assert.AreEqual(SemanticState.Present, index.State);
+        Assert.IsEmpty(index.Chunks);
+
+        using var oldIndex = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(index with
+        {
+            State = SemanticState.Corrupt, Diagnostics = ["empty_region_without_header"]
+        }, SemanticJson.Options));
+        var stale = file with
+        {
+            Index = objects.Store(oldIndex, oldIndex.Length, true, [], default),
+            SemanticSummary = new(1, 1, 0, 0, 0, 0), ReferenceValidation = null
+        };
+        var oldRoot = first with { Files = first.Files.Select(f => f.Path == path ? stale : f).ToArray() };
+        var migrated = Capture(new(new()), objects, oldRoot);
+        var refreshed = migrated.Files.Single(f => f.Path == path);
+        Assert.IsTrue(stale.SemanticSummary.HasWarnings);
+        Assert.IsFalse(refreshed.SemanticSummary!.HasWarnings);
+        Assert.AreEqual(stale.Recipe, refreshed.Recipe);
+        Assert.AreNotEqual(stale.Index, refreshed.Index);
+        Assert.IsEmpty(Restore(migrated, path, objects));
+        CollectionAssert.AreEqual(new byte[] { 2 }, Restore(migrated, sidecar, objects));
+        objects.Reads.Clear();
+        var unchanged = Capture(new(new()), objects, migrated);
+        Assert.IsEmpty(objects.Reads);
+        Assert.AreEqual(refreshed.Index, unchanged.Files.Single(f => f.Path == path).Index);
+    }
+
+    [TestMethod]
     public void MissingExternalWarningSurvivesUnchangedCaptureAndClearsAfterRepair()
     {
         var objects = new Objects();

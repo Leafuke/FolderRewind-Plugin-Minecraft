@@ -66,7 +66,7 @@ public static class WorldIncrementalFormat
             var encoding = "Raw";
             if (MinecraftPathGrammar.TryRegionAddress(path, worlds, out var address))
             {
-                var analyzed = RegionCodec.Analyze(source, info, input, address!, allPaths, token, oldIndex);
+                var analyzed = RegionCodec.Analyze(source, info, input, address!, allPaths, token, oldIndex, allowEmptyRegion: true);
                 index = analyzed.Entry with { FileHash = hash };
                 if (index.Chunks.Any(c => c.Diagnostic is "payload_unavailable" or "decode_limit")) throw new IOException("Captured payload is unavailable or exceeds the decoding budget.");
                 if (index.State == SemanticState.Present) { encoding = "SegmentedRegion"; payloads = analyzed.Payloads; }
@@ -121,7 +121,7 @@ public static class WorldIncrementalFormat
         {
             if (updates.Contains(owner!) || !current.TryGetValue(owner!, out var file) || file.Index is null) continue;
             var oldIndex = Read<RegionEntry>(reader, file.Index, token);
-            if (oldIndex.Chunks.Count == 0) continue; // opaque owner: never invent external references
+            if (oldIndex.Chunks.Count == 0) continue; // No indexed external references.
             var chunks = oldIndex.Chunks.Select(chunk => RefreshExternal(chunk)).ToArray();
             var issues = chunks.Where(c => c.Diagnostic is not null).Select(c => "slot:" + c.Slot + ":" + c.Diagnostic).ToArray();
             var state = chunks.FirstOrDefault(c => c.State is not (SemanticState.Present or SemanticState.Absent))?.State ?? SemanticState.Present;
@@ -136,15 +136,20 @@ public static class WorldIncrementalFormat
         {
             token.ThrowIfCancellationRequested();
             var file = current[path];
-            if (file.SemanticSummary?.IsValid == true && (!classificationChanged || updates.Contains(path))) continue;
+            var possiblyLegacyEmpty = file.Length == 0 && file.Index is not null && file.SemanticSummary?.OpaqueRegions != 0;
+            if (!possiblyLegacyEmpty && file.SemanticSummary?.IsValid == true && (!classificationChanged || updates.Contains(path))) continue;
             var index = file.Index is null ? null : Read<RegionEntry>(summaryReader, file.Index, token);
             var classified = MinecraftPathGrammar.TryRegionAddress(path, worlds, out var address);
-            var rebuild = classified && (index is null || index.Address != address || baseline?.SemanticClassifierVersion is not (null or 0 or 1));
+            var legacyEmpty = possiblyLegacyEmpty && index is { State: SemanticState.Corrupt, Chunks.Count: 0,
+                Diagnostics: [RegionCodec.EmptyRegionWithoutHeader] };
+            var rebuild = classified && (legacyEmpty || index is null || index.Address != address
+                || baseline?.SemanticClassifierVersion is not (null or 0 or 1));
             var indexRef = file.Index;
             if (rebuild)
             {
                 using var bytes = source.OpenRead(path);
-                index = RegionCodec.Analyze(source, new(path, file.Length, DateTime.UnixEpoch), bytes, address!, allPaths, token).Entry with { FileHash = file.Sha256 };
+                index = RegionCodec.Analyze(source, new(path, file.Length, DateTime.UnixEpoch), bytes, address!, allPaths, token,
+                    allowEmptyRegion: true).Entry with { FileHash = file.Sha256 };
                 indexRef = Write(writer, index, [], token);
             }
             else if (!classified) { index = null; indexRef = null; }

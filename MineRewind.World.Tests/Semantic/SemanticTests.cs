@@ -178,6 +178,23 @@ public sealed partial class SemanticTests
         Assert.AreEqual(ChunkReadState.Corrupt, await Check(end, false));
         Assert.AreEqual(ChunkReadState.Unavailable, await Check(end, null));
         Assert.AreEqual(ChunkReadState.Present, await Check(0, null));
+        Assert.AreEqual(ChunkReadState.Corrupt, await Check(8191, null));
+    }
+
+    [TestMethod]
+    public void PreviewReadsEmptyRegionButStillDetectsTruncatedHeader()
+    {
+        var source = Dir("world"); var path = Region(source);
+        var chunk = new ChunkKey(-1, -1);
+        var presentIndex = AnvilReader.ReadRegionIndex(source, path);
+        File.WriteAllBytes(path, []);
+        var emptyIndex = AnvilReader.ReadRegionIndex(source, path);
+        Assert.AreEqual(0L, emptyIndex.Length);
+        Assert.IsTrue(emptyIndex.Header.All(value => value == 0));
+        Assert.AreEqual(ChunkReadState.Absent, AnvilReader.Read(source, path, chunk, cachedIndex: presentIndex).State);
+        File.WriteAllBytes(path, [1]);
+        Assert.ThrowsExactly<EndOfStreamException>(() => AnvilReader.ReadRegionIndex(source, path));
+        Assert.AreEqual(ChunkReadState.Corrupt, AnvilReader.Read(source, path, chunk, cachedIndex: emptyIndex).State);
     }
 
     [TestMethod]

@@ -5,7 +5,10 @@ namespace MineRewind.Tests;
 public sealed partial class SemanticMergeTests
 {
     [TestMethod]
-    public async Task IdenticalEmptyPoiDoesNotCreateSpatialAlarmButChangedOrTruncatedPoiStillDoes()
+    [DataRow("region")]
+    [DataRow("entities")]
+    [DataRow("poi")]
+    public async Task EmptyRegionsCompareByChunkAndTruncatedHeadersRemainUnavailable(string component)
     {
         var root = Path.Combine(Path.GetTempPath(), "MineRewindEmptyPoi", Guid.NewGuid().ToString("N"));
         var a = Path.Combine(root, "a"); var b = Path.Combine(root, "b");
@@ -13,14 +16,20 @@ public sealed partial class SemanticMergeTests
         {
             foreach (var directory in new[] { a, b })
             {
-                Directory.CreateDirectory(Path.Combine(directory, "poi"));
+                Directory.CreateDirectory(Path.Combine(directory, component));
                 File.WriteAllBytes(Path.Combine(directory, "level.dat"), [1]);
-                File.WriteAllBytes(Path.Combine(directory, "poi", "r.0.-1.mca"), []);
+                File.WriteAllBytes(Path.Combine(directory, component, "r.0.-1.mca"), []);
             }
             Assert.HasCount(0, await Compare());
-            File.WriteAllBytes(Path.Combine(b, "poi", "r.0.-1.mca"), Region((0, Nbt(0, -32, 1))));
-            Assert.AreEqual(SpatialChangeKind.Unavailable, (await Compare()).Single().Kind);
-            foreach (var directory in new[] { a, b }) File.WriteAllBytes(Path.Combine(directory, "poi", "r.0.-1.mca"), [1, 2]);
+            File.WriteAllBytes(Path.Combine(b, component, "r.0.-1.mca"), Region());
+            Assert.AreEqual(SpatialChangeKind.ContainerOnly, (await Compare()).Single().Kind);
+            var populated = Region((0, Nbt(0, -32, 1)));
+            File.WriteAllBytes(Path.Combine(b, component, "r.0.-1.mca"), populated);
+            Assert.AreEqual(SpatialChangeKind.Added, (await Compare()).Single().Kind);
+            File.WriteAllBytes(Path.Combine(a, component, "r.0.-1.mca"), populated);
+            File.WriteAllBytes(Path.Combine(b, component, "r.0.-1.mca"), []);
+            Assert.AreEqual(SpatialChangeKind.Deleted, (await Compare()).Single().Kind);
+            foreach (var directory in new[] { a, b }) File.WriteAllBytes(Path.Combine(directory, component, "r.0.-1.mca"), [1, 2]);
             Assert.AreEqual(SpatialChangeKind.Unavailable, (await Compare()).Single().Kind);
         }
         finally { Directory.Delete(root, true); }

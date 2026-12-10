@@ -110,7 +110,6 @@ internal sealed class SpatialComparisonState(SpatialComparisonRequest initial)
     {
         var present = _inventories!.Select(i => i.Contains(path)).ToArray();
         string?[] hashes = new string?[2];
-        long?[] lengths = new long?[2];
         for (var side = 0; side < 2; side++)
         {
             if (!present[side] && _sources[side].FixedInput?.Coverage?.InspectPath(path) != SpatialPathPresence.Absent)
@@ -118,15 +117,10 @@ internal sealed class SpatialComparisonState(SpatialComparisonRequest initial)
             if (present[side])
             {
                 await using var stream = Open(side, path);
-                lengths[side] = stream.Length;
                 hashes[side] = Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false));
             }
         }
         var hasExternal = _externalOwners.Contains(path);
-        // Identical empty POI placeholders contain no changed record. Do not turn a
-        // structural health observation into a 512×512 spatial difference.
-        if (!hasExternal && lengths[0] == 0 && lengths[1] == 0
-            && MergeRegion.TryAddress(path, _worlds, out var emptyAddress) && emptyAddress!.Component == ChunkComponentKind.Poi) return;
         if (hashes[0] == hashes[1] && !hasExternal && path.EndsWith(".mca", StringComparison.OrdinalIgnoreCase)
             && MergeRegion.TryAddress(path, _worlds, out _))
             hasExternal = await RequiresSemanticReadAsync(path, token).ConfigureAwait(false);
@@ -142,7 +136,8 @@ internal sealed class SpatialComparisonState(SpatialComparisonRequest initial)
                 {
                     var capturedSide = side;
                     indices[side] = await MergeRegion.ReadAsync(path, address,
-                        (name, ct) => { ct.ThrowIfCancellationRequested(); return ValueTask.FromResult<Stream>(Open(capturedSide, name)); }, _inventories![side], token).ConfigureAwait(false);
+                        (name, ct) => { ct.ThrowIfCancellationRequested(); return ValueTask.FromResult<Stream>(Open(capturedSide, name)); },
+                        _inventories![side], token, allowEmptyRegion: true).ConfigureAwait(false);
                 }
                 var count = 0;
                 var chunks = indices.Select(i => i?.Chunks.ToDictionary(c => c.Slot) ?? new Dictionary<int, MergeChunk>()).ToArray();
@@ -205,6 +200,7 @@ internal sealed class SpatialComparisonState(SpatialComparisonRequest initial)
     private async Task<bool> RequiresSemanticReadAsync(string path, CancellationToken token)
     {
         await using var file = Open(0, path);
+        if (file.Length == 0) return false;
         if (file.Length < 8192) return true;
         var header = new byte[8192]; await file.ReadExactlyAsync(header, token).ConfigureAwait(false);
         var index = new MineRewind.World.AnvilRegionIndex(header, file.Length, DateTime.UnixEpoch);

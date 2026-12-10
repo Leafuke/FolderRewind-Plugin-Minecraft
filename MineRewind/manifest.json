@@ -6,7 +6,7 @@
     "en-US": "MineRewind",
     "zh-CN": "MineRewind"
   },
-  "version": "1.11.1",
+  "version": "1.11.3",
   "author": "Leafuke",
   "description": "Enhanced Minecraft saves backup with discovery, reconciliation, region scope, consistency, metadata, hot restore, and commands.",
   "localizedDescription": {
@@ -193,7 +193,7 @@
       "policies": [
         {
           "policyId": "conservative",
-          "version": "4",
+          "version": "5",
           "displayName": "Conservative",
           "localizedDisplayName": {
             "en-US": "Conservative",
@@ -207,7 +207,7 @@
         },
         {
           "policyId": "terrain-first",
-          "version": "5",
+          "version": "6",
           "displayName": "Terrain first",
           "localizedDisplayName": {
             "en-US": "Terrain first",

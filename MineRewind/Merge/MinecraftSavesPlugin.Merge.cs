@@ -26,19 +26,24 @@ public sealed partial class MinecraftSavesPlugin : IMergeProviderCapability
 
 internal static class MinecraftMerge
 {
-    private sealed record RegionPlan(string Path, RegionAddress Address, MergeRegionIndex?[] Sides, bool Opaque, string[] Owned);
+    private sealed record RegionPlan(string Path, RegionAddress Address, MergeRegionIndex?[] Sides, bool Opaque, string[] Owned,
+        int[] ClearedSides, bool PreserveEmptyTarget);
     private sealed record CoordinatePlan(string Key, string World, RegionPlan[] Regions);
     private sealed record GroupState(string IndexKey, bool WholeWorld, bool TerrainFirst)
     {
         public bool IsBlocked { get; init; }
+        public bool RequiresSideChoice { get; init; }
     }
     private sealed record SubjectState(int Slot, int AutomaticSide);
     private sealed class WorldState
     {
         internal readonly List<string> Keys = [];
         internal bool EntitiesChanged, UnknownTerrain, UnsafeTerrainFirst, OursChanged, TheirsChanged, SidesDiffer;
+        internal int ClearedCoordinates;
+        internal LocalizedText? FirstClearance;
     }
-    private static readonly MergeDecisionKind[] SideChoices = [MergeDecisionKind.Ours, MergeDecisionKind.Theirs, MergeDecisionKind.Base, MergeDecisionKind.Delete];
+    private static readonly MergeDecisionKind[] KeepSideChoices = [MergeDecisionKind.Ours, MergeDecisionKind.Theirs, MergeDecisionKind.Base];
+    private static readonly MergeDecisionKind[] SideChoices = [.. KeepSideChoices, MergeDecisionKind.Delete];
     private static MergeProviderResult Success => new(OperationOutcome.Success, []);
     private static LocalizedText Text(string en, string zh) => new(en, new Dictionary<string, string> { ["en-US"] = en, ["zh-CN"] = zh });
     private static string Key(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
@@ -46,7 +51,7 @@ internal static class MinecraftMerge
     private static void Validate(MergeAnalysisRequest request)
     {
         if (request.Kind.OwnerId.Value != MinecraftSavesPlugin.PluginIdentity || request.Kind.KindId != MinecraftSavesPlugin.MinecraftKindIdentity
-            || !(request.PolicyId == "conservative" && request.PolicyVersion == "4" || request.PolicyId == "terrain-first" && request.PolicyVersion == "5"))
+            || !(request.PolicyId == "conservative" && request.PolicyVersion == "5" || request.PolicyId == "terrain-first" && request.PolicyVersion == "6"))
             throw new InvalidDataException("merge_unsupported_kind_or_policy");
     }
 
@@ -97,6 +102,7 @@ internal static class MinecraftMerge
         var externalFamilies = MinecraftMergeAnalysisCache.IndexExternalFamilies(paths);
         var inputs = new[] { request.Base, request.Ours, request.Theirs };
         var states = new SortedDictionary<string, WorldState>(StringComparer.Ordinal);
+        var terrainFirst = request.PolicyId == "terrain-first";
         // One bounded coordinate index at a time; decoded world payloads never enter plan storage.
         foreach (var coordinate in regions.GroupBy(r => r.Address.GroupKey).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
@@ -125,7 +131,14 @@ internal static class MinecraftMerge
                 }
                 var owned = opaque ? paths.Where(p => IsExternalFamily(p, region.Path, region.Address)).Append(region.Path).ToArray()
                     : sides.Where(s => s is not null).SelectMany(s => s!.Chunks).Select(c => c.ExternalPath).OfType<string>().Append(region.Path).Distinct(StringComparer.Ordinal).ToArray();
-                entries.Add(new(region.Path, region.Address, sides, opaque, owned));
+                var clearedSides = !opaque && (!terrainFirst || region.Address.Component != ChunkComponentKind.Entities)
+                    && sides[0] is { Chunks.Count: > 0 }
+                    ? Enumerable.Range(1, 2).Where(side => sides[side] is { Chunks.Count: 0 }
+                        && inventories[side][region.Path].Length == 0).ToArray()
+                    : [];
+                var preserveEmptyTarget = !opaque && sides[1] is { Chunks.Count: 0 }
+                    && inventories[1][region.Path].Length == 0 && sides.All(side => side is null || side.Chunks.Count == 0);
+                entries.Add(new(region.Path, region.Address, sides, opaque, owned, clearedSides, preserveEmptyTarget));
                 if (opaque)
                 {
                     state.UnknownTerrain |= region.Address.Component == ChunkComponentKind.Terrain;
@@ -143,11 +156,25 @@ internal static class MinecraftMerge
                     state.UnsafeTerrainFirst |= sides.Where(s => s is not null).SelectMany(s => s!.Chunks).Any(c => !c.SeparatedTerrain && !c.HasEmbeddedEntities);
                 }
             }
+            var coordinatePlan = new CoordinatePlan(coordinate.Key, world, entries.ToArray());
+            if (entries.Any(r => r.ClearedSides.Length != 0))
+            {
+                if (terrainFirst)
+                {
+                    var pinned = EmbeddedTerrainSlots(coordinatePlan);
+                    coordinatePlan = coordinatePlan with { Regions = coordinatePlan.Regions.Select(r => r.ClearedSides.Length != 0
+                        && r.Sides[0]!.Chunks.All(c => pinned.Contains(c.Slot)) ? r with { ClearedSides = [] } : r).ToArray() };
+                }
+                if (coordinatePlan.Regions.Any(r => r.ClearedSides.Length != 0))
+                {
+                    state.ClearedCoordinates++;
+                    state.FirstClearance ??= DescribeClearedFiles(coordinatePlan);
+                }
+            }
             var key = "coordinates/" + Key(coordinate.Key); state.Keys.Add(key);
             await using var data = await plan.OpenDataWriteAsync(key, token).ConfigureAwait(false);
-            await JsonSerializer.SerializeAsync(data, new CoordinatePlan(coordinate.Key, world, entries.ToArray()), cancellationToken: token).ConfigureAwait(false);
+            await JsonSerializer.SerializeAsync(data, coordinatePlan, cancellationToken: token).ConfigureAwait(false);
         }
-        var terrainFirst = request.PolicyId == "terrain-first";
         var pinnedCount = 0; var pinnedExamples = new List<string>();
         foreach (var pair in states)
         {
@@ -161,12 +188,18 @@ internal static class MinecraftMerge
                 await using (var data = await plan.OpenDataWriteAsync(manifestKey, token).ConfigureAwait(false))
                 await using (var writer = new StreamWriter(data, new UTF8Encoding(false), 65536, leaveOpen: true))
                     foreach (var key in state.Keys) await writer.WriteLineAsync(key.AsMemory(), token).ConfigureAwait(false);
-                await plan.AddGroupAsync(new(worldGroup, Text(world, world), JsonSerializer.SerializeToElement(new GroupState(manifestKey, true, false))), token).ConfigureAwait(false);
-                var automatic = !state.SidesDiffer ? 1 : !state.OursChanged ? 2 : !state.TheirsChanged ? 1 : -1;
+                var requiresSideChoice = state.ClearedCoordinates != 0;
+                await plan.AddGroupAsync(new(worldGroup, Text(world, world), JsonSerializer.SerializeToElement(
+                    new GroupState(manifestKey, true, false) { RequiresSideChoice = requiresSideChoice })), token).ConfigureAwait(false);
+                var automatic = requiresSideChoice ? -1 : !state.SidesDiffer ? 1 : !state.OursChanged ? 2 : !state.TheirsChanged ? 1 : -1;
+                var description = state.FirstClearance is { } clearance
+                    ? Text($"Choose one side for the world. {state.ClearedCoordinates} region coordinate(s) have files cleared to zero bytes. {clearance.Default}",
+                        $"请选择整个世界采用哪一侧。有 {state.ClearedCoordinates} 个区域坐标的文件被清空为 0 字节。{clearance.Translations["zh-CN"]}")
+                    : Text("Entity movement or legacy layout requires one side for all region components across this world.",
+                        "检测到实体变化或旧版布局，整个世界的所有维度及 Terrain、Entities、POI 必须统一采用一侧。");
                 await plan.AddSubjectsAsync([new("world", worldGroup, Key(world + request.Base.TreeDigest + request.Ours.TreeDigest + request.Theirs.TreeDigest),
-                    Text($"World: {world}", $"世界：{world}"), Text("Entity movement or legacy layout requires one side for all region components across this world.",
-                    "检测到实体变化或旧版布局，整个世界的所有维度及 Terrain、Entities、POI 必须统一采用一侧。"),
-                    SideChoices, automatic >= 0, JsonSerializer.SerializeToElement(new SubjectState(-1, automatic)))
+                    Text($"World: {world}", $"世界：{world}"), description, requiresSideChoice ? KeepSideChoices : SideChoices,
+                    automatic >= 0, JsonSerializer.SerializeToElement(new SubjectState(-1, automatic)))
                     { CanOverrideAutomatic = automatic >= 0, SpatialLocations = [new(world, null, null)] }], token).ConfigureAwait(false);
             }
             foreach (var key in state.Keys)
@@ -175,13 +208,26 @@ internal static class MinecraftMerge
                 var coordinate = await JsonSerializer.DeserializeAsync<CoordinatePlan>(input, cancellationToken: token).ConfigureAwait(false) ?? throw new InvalidDataException();
                 var group = whole ? worldGroup : "region/" + Key(coordinate.Key);
                 var address = coordinate.Regions[0].Address;
+                var requiresSideChoice = coordinate.Regions.Any(r => r.ClearedSides.Length != 0);
                 if (!whole) await plan.AddGroupAsync(new(group, Text($"{world} {address.DimensionId} ({address.X}, {address.Z})", $"{world} {address.DimensionId}（{address.X}, {address.Z}）"),
-                    JsonSerializer.SerializeToElement(new GroupState(key, false, terrainFirst))), token).ConfigureAwait(false);
+                    JsonSerializer.SerializeToElement(new GroupState(key, false, terrainFirst) { RequiresSideChoice = requiresSideChoice })), token).ConfigureAwait(false);
                 foreach (var batch in coordinate.Regions.SelectMany(r => r.Owned).Distinct(StringComparer.Ordinal).Chunk(Math.Min(250, request.Limits.MaximumBatchSize / 2)))
                     await plan.ClaimPathsAsync(group, batch, batch, token).ConfigureAwait(false);
                 if (whole) continue;
-                var subjects = new List<MergeSubject>();
                 var pinned = terrainFirst ? EmbeddedTerrainSlots(coordinate) : [];
+                pinnedCount += pinned.Count;
+                foreach (var slot in pinned.Order().Take(8 - pinnedExamples.Count))
+                    pinnedExamples.Add($"{world} {address.DimensionId} ({checked(address.X * 32 + slot % 32)}, {checked(address.Z * 32 + slot / 32)})");
+                if (requiresSideChoice)
+                {
+                    await plan.AddSubjectsAsync([new("empty-region", group, Key(coordinate.Key + request.Base.TreeDigest
+                        + request.Ours.TreeDigest + request.Theirs.TreeDigest),
+                        Text($"Region ({address.X}, {address.Z})", $"区域（{address.X}, {address.Z}）"), DescribeClearedFiles(coordinate),
+                        KeepSideChoices, false, JsonSerializer.SerializeToElement(new SubjectState(-1, -1)))
+                        { SpatialLocations = [new(world, address.DimensionId, new(address.X * 512d, address.Z * 512, (address.X + 1d) * 512, (address.Z + 1d) * 512))] }], token).ConfigureAwait(false);
+                    continue;
+                }
+                var subjects = new List<MergeSubject>();
                 var components = coordinate.Regions.Where(r => !r.Opaque && (!terrainFirst || r.Address.Component != ChunkComponentKind.Entities)).ToArray();
                 foreach (var slot in components.SelectMany(r => r.Sides.Where(s => s is not null).SelectMany(s => s!.Chunks)).Select(c => c.Slot).Distinct().Order())
                 {
@@ -192,11 +238,6 @@ internal static class MinecraftMerge
                     var automatic = keepOurs || contentIds[1] == contentIds[2] || contentIds[0] == contentIds[2] ? 1 : contentIds[0] == contentIds[1] ? 2 : -1;
                     var semanticDecision = automatic >= 0 && (ids[1] != ids[2]) && (contentIds[1] == contentIds[2] || contentIds[0] == contentIds[1] && ids[0] != ids[1] || contentIds[0] == contentIds[2] && ids[0] != ids[2]);
                     var x = checked(address.X * 32 + slot % 32); var z = checked(address.Z * 32 + slot / 32);
-                    if (keepOurs)
-                    {
-                        pinnedCount++;
-                        if (pinnedExamples.Count < 8) pinnedExamples.Add($"{world} {address.DimensionId} ({x}, {z})");
-                    }
                     subjects.Add(new(slot.ToString(CultureInfo.InvariantCulture), group, Key(string.Join("\0", ids)),
                         Text($"Chunk ({x}, {z})" + (keepOurs ? " · kept from target" : ""),
                             $"区块（{x}, {z}）" + (keepOurs ? " · 固定保留目标分支" : "")),
@@ -240,6 +281,20 @@ internal static class MinecraftMerge
         : chunk.ContentIdentity is { Length: > 0 } content ? "content:" + content : "payload:" + chunk.PayloadHash;
     private static string Identity(MergeRegionIndex? region) => region is null ? "" : string.Join("|", region.Chunks.Select(c => c.Slot + ":" + ContentIdentity(c)));
     private static MergeChunk? Chunk(MergeRegionIndex? region, int slot) => region?.Chunks.FirstOrDefault(c => c.Slot == slot);
+    private static LocalizedText DescribeClearedFiles(CoordinatePlan coordinate)
+    {
+        var address = coordinate.Regions[0].Address;
+        var english = new List<string>(); var chinese = new List<string>();
+        for (var side = 1; side <= 2; side++)
+        {
+            var paths = string.Join(", ", coordinate.Regions.Where(r => r.ClearedSides.Contains(side)).Select(r => r.Path));
+            if (paths.Length == 0) continue;
+            english.Add($"The {(side == 1 ? "target" : "source")} branch has zero-byte files at {paths}.");
+            chinese.Add($"{(side == 1 ? "目标" : "来源")}分支的 {paths} 已清空为 0 字节。");
+        }
+        return Text($"The common ancestor had saved chunks in {address.DimensionId} region ({address.X}, {address.Z}). {string.Join(" ", english)}",
+            $"共同祖先在 {address.DimensionId} 的区域（{address.X}, {address.Z}）有已保存区块。{string.Concat(chinese)}");
+    }
     private static HashSet<int> EmbeddedTerrainSlots(CoordinatePlan coordinate) => coordinate.Regions
         .Where(r => r.Address.Component == ChunkComponentKind.Terrain).SelectMany(r => r.Sides).OfType<MergeRegionIndex>()
         .SelectMany(r => r.Chunks).Where(c => c.HasEmbeddedEntities).Select(c => c.Slot).ToHashSet();
@@ -268,7 +323,7 @@ internal static class MinecraftMerge
                 var subject = decision.Subject.State.Deserialize<SubjectState>() ?? throw new InvalidDataException();
                 var side = decision.Choice switch
                 {
-                    MergeDecisionKind.Automatic when decision.Subject.IsAutomatic => subject.AutomaticSide,
+                    MergeDecisionKind.Automatic when !state.RequiresSideChoice && decision.Subject.IsAutomatic => subject.AutomaticSide,
                     MergeDecisionKind.Base => 0, MergeDecisionKind.Ours => 1, MergeDecisionKind.Theirs => 2, MergeDecisionKind.Delete => -1,
                     _ => throw new InvalidDataException("merge_invalid_decision")
                 };
@@ -278,6 +333,8 @@ internal static class MinecraftMerge
             cursor = page.NextCursor;
         } while (cursor is not null);
         if (state.WholeWorld && (choices.Count != 1 || !choices.ContainsKey(-1))) throw new InvalidDataException("merge_missing_world_decision");
+        if (state.RequiresSideChoice && (choices.Count != 1 || choices.GetValueOrDefault(-1, -1) < 0))
+            throw new InvalidDataException("merge_missing_empty_region_decision");
         var views = Views(request.Analysis);
         var verifiedWorlds = new HashSet<string>(StringComparer.Ordinal);
         if (state.WholeWorld)
@@ -295,20 +352,25 @@ internal static class MinecraftMerge
             var coordinate = await JsonSerializer.DeserializeAsync<CoordinatePlan>(data, cancellationToken: token).ConfigureAwait(false) ?? throw new InvalidDataException();
             if (verifiedWorlds.Add(coordinate.World) && (await MinecraftMergeCoverage.CheckAsync(request.Analysis, coordinate.World, token).ConfigureAwait(false)).Count != 0)
                 throw new InvalidOperationException("merge_coverage_changed_reanalyze");
-            if (state.TerrainFirst && EmbeddedTerrainSlots(coordinate).Any(slot => !choices.TryGetValue(slot, out var side) || side != 1))
+            var pinned = state.TerrainFirst ? EmbeddedTerrainSlots(coordinate) : [];
+            if (!state.RequiresSideChoice && pinned.Any(slot => !choices.TryGetValue(slot, out var side) || side != 1))
                 throw new InvalidDataException("merge_embedded_terrain_requires_ours");
             foreach (var region in coordinate.Regions)
             {
                 var used = new HashSet<string>(StringComparer.Ordinal);
                 var fixedSide = state.WholeWorld ? choices[-1] : region.Opaque || state.TerrainFirst && region.Address.Component == ChunkComponentKind.Entities ? 1 : (int?)null;
+                if (fixedSide is null && state.RequiresSideChoice && pinned.Count == 0) fixedSide = choices[-1];
                 var selected = new List<MergeChunkSource>();
                 if (!region.Opaque)
                     for (var slot = 0; slot < 1024; slot++)
                     {
-                        var side = fixedSide ?? choices.GetValueOrDefault(slot, 1);
+                        var side = fixedSide ?? (state.RequiresSideChoice ? (pinned.Contains(slot) ? 1 : choices[-1]) : choices.GetValueOrDefault(slot, 1));
                         if (side >= 0 && region.Sides[side] is { } source && Chunk(source, slot) is { } chunk) selected.Add(new(source, chunk, side));
                     }
                 var copy = fixedSide;
+                if (copy is null && state.RequiresSideChoice && selected.Count == 0 && region.Sides[choices[-1]] is { Chunks.Count: 0 })
+                    copy = choices[-1];
+                if (copy is null && !state.RequiresSideChoice && region.PreserveEmptyTarget) copy = 1;
                 if (copy is null && selected.Count != 0)
                     for (var side = 0; side < 3; side++)
                         if (region.Sides[side] is { } source && source.Chunks.Count == selected.Count

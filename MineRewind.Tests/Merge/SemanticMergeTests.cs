@@ -266,7 +266,7 @@ public sealed partial class SemanticMergeTests
         MergeVersionInput Input(int i) => new("version-" + i, "representation-" + i, "tree-" + i,
             boundary ?? new(1, MergeBoundaryScope.All, [], MergeBoundaryFilter.Blacklist, [], false, "all"), views[i]);
         var request = new MergeAnalysisRequest(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
-            new(new(MinecraftSavesPlugin.PluginIdentity), MinecraftSavesPlugin.MinecraftKindIdentity), policy, policy == "terrain-first" ? "5" : "4", Input(0), Input(1), Input(2), MergeLimits.Default);
+            new(new(MinecraftSavesPlugin.PluginIdentity), MinecraftSavesPlugin.MinecraftKindIdentity), policy, policy == "terrain-first" ? "6" : "5", Input(0), Input(1), Input(2), MergeLimits.Default);
         var plan = new Plan(); var context = new PluginInvocationContext(new(MinecraftSavesPlugin.PluginIdentity), null!, default, default);
         var result = await ((IMergeProviderCapability)plugin).AnalyzeAsync(request, plan, context);
         return new((IMergeProviderCapability)plugin, request, plan, views, context) { AnalysisResult = result };
