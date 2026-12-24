@@ -47,27 +47,37 @@ public sealed record ChunkContentFingerprint(string Blocks, string BlockEntities
                 || s.Contains("biomes") && s["biomes"] is not NbtCompound)) return null;
             var blocks = Hash(w =>
             {
+                Span<ushort> indices = stackalloc ushort[4096];
+                using var encoded = new MemoryStream();
+                using var encoder = new BinaryWriter(encoded, Encoding.UTF8, leaveOpen: true);
+                Span<int> offsets = stackalloc int[257];
+                var output = w.BaseStream as PooledHashWriteStream;
                 foreach (var section in sections)
                 {
                     token.ThrowIfCancellationRequested();
                     if (section.Get<NbtCompound>("block_states") is not { } states) continue;
                     var palette = states.Get<NbtList>("palette") ?? throw new InvalidDataException();
                     var names = palette.Select(p => BlockName(version.Value, p)).ToArray();
-                    var indices = Indices(states, names.Length, 4096, 4);
-                    if (indices.All(i => names[i] == "minecraft:air")) continue;
+                    DecodeIndices(states, names.Length, indices, 4);
+                    if (IsAllAir(names, indices)) continue;
                     w.Write(unchecked((sbyte)section.Get<NbtByte>("Y")!.Value));
-                    foreach (var i in indices) w.Write(names[i]);
+                    if (output is not null && TryEncodePalette(names, encoder, encoded, offsets))
+                        output.WritePalette(encoded.GetBuffer(), offsets, indices, token);
+                    else
+                        foreach (var i in indices) w.Write(names[i]);
                 }
             }, buffered: true);
             var biomes = Hash(w =>
             {
+                Span<ushort> indices = stackalloc ushort[64];
                 foreach (var section in sections)
                 {
                     token.ThrowIfCancellationRequested();
                     if (section.Get<NbtCompound>("biomes") is not { } states) continue;
                     var palette = states.Get<NbtList>("palette")?.Cast<NbtString>().Select(p => p.Value).ToArray() ?? throw new InvalidDataException();
                     w.Write(unchecked((sbyte)section.Get<NbtByte>("Y")!.Value));
-                    foreach (var i in Indices(states, palette.Length, 64, 1)) w.Write(palette[i]);
+                    DecodeIndices(states, palette.Length, indices, 1);
+                    foreach (var i in indices) w.Write(palette[i]);
                 }
             }, buffered: true);
             var blockEntities = Hash(w => { if (root["block_entities"] is { } value) WriteTag(w, value, token); });
@@ -132,21 +142,52 @@ public sealed record ChunkContentFingerprint(string Blocks, string BlockEntities
         return name + "#" + Hash(w => { foreach (var p in properties.OrderBy(t => t.Name, StringComparer.Ordinal)) { w.Write(p.Name!); w.Write(((NbtString)p).Value); } });
         static string Validate(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 512 ? value : throw new InvalidDataException();
     }
-    private static int[] Indices(NbtCompound states, int palette, int count, int minimumBits)
+    private static bool IsAllAir(string[] names, ReadOnlySpan<ushort> indices)
     {
+        if (names.Length == 1) return names[0] == "minecraft:air";
+        foreach (var index in indices)
+            if (names[index] != "minecraft:air") return false;
+        return true;
+    }
+
+    private static bool TryEncodePalette(string[] names, BinaryWriter encoder, MemoryStream encoded, Span<int> offsets)
+    {
+        // Bound the cache independently of the 4096 expanded blocks. BlockName's length
+        // limit guarantees that BinaryWriter needs at most two bytes for each UTF-8 length.
+        if (names.Length >= offsets.Length) return false;
+        encoded.SetLength(0);
+        offsets[0] = 0;
+        for (var i = 0; i < names.Length; i++)
+        {
+            if (encoded.Length + Encoding.UTF8.GetByteCount(names[i]) + 2 > 64 * 1024) return false;
+            encoder.Write(names[i]);
+            offsets[i + 1] = (int)encoded.Length;
+        }
+        return true;
+    }
+
+    private static void DecodeIndices(NbtCompound states, int palette, Span<ushort> result, int minimumBits)
+    {
+        var count = result.Length;
         if (palette < 1 || palette > count) throw new InvalidDataException();
-        if (palette == 1) return new int[count];
+        if (palette == 1) { result.Clear(); return; }
         var bits = Math.Max(minimumBits, (int)Math.Ceiling(Math.Log2(palette))); var perLong = 64 / bits;
         var data = states.Get<NbtLongArray>("data")?.Value;
         if (data is null || data.Length != (count + perLong - 1) / perLong) throw new InvalidDataException();
-        var result = new int[count];
-        for (var i = 0; i < count; i++)
+        var mask = (1UL << bits) - 1;
+        var offset = 0;
+        foreach (var value in data)
         {
-            var index = (int)((unchecked((ulong)data[i / perLong]) >> (i % perLong * bits)) & ((1UL << bits) - 1));
-            if (index >= palette) throw new InvalidDataException();
-            result[i] = index;
+            var word = unchecked((ulong)value);
+            var end = Math.Min(offset + perLong, count);
+            while (offset < end)
+            {
+                var index = (int)(word & mask);
+                if (index >= palette) throw new InvalidDataException();
+                result[offset++] = (ushort)index;
+                word >>= bits;
+            }
         }
-        return result;
     }
     private static string Hash(Action<BinaryWriter> write, bool buffered = false)
     {
@@ -163,6 +204,23 @@ public sealed record ChunkContentFingerprint(string Blocks, string BlockEntities
         private const int Capacity = 4096;
         private byte[]? _buffer = ArrayPool<byte>.Shared.Rent(Capacity);
         private int _count;
+        internal void WritePalette(byte[] encoded, ReadOnlySpan<int> offsets, ReadOnlySpan<ushort> indices,
+            CancellationToken token)
+        {
+            // BlockName caps names at 512 characters plus a property digest, so one entry fits.
+            foreach (var index in indices)
+            {
+                var start = offsets[index];
+                var length = offsets[index + 1] - start;
+                if (_count + length > Capacity)
+                {
+                    token.ThrowIfCancellationRequested();
+                    FlushBuffer();
+                }
+                encoded.AsSpan(start, length).CopyTo(_buffer.AsSpan(_count, length));
+                _count += length;
+            }
+        }
         public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
         public override void Write(ReadOnlySpan<byte> value)
         {
