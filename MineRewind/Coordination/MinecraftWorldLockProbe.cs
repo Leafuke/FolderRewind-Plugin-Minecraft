@@ -11,12 +11,21 @@ internal sealed record WorldLockProbeResult(WorldLockState State, string LockPat
 
 internal static class MinecraftWorldLockProbe
 {
-    // The world root was resolved before probing. A vanished root is not a missing lock file.
     internal static WorldLockProbeResult Inspect(string worldPath, Func<string, Stream>? open = null)
+        => InspectFile(worldPath, "session.lock", open);
+
+    internal static WorldLockProbeResult InspectBedrock(string worldPath)
+        => InspectFile(Path.Combine(worldPath, "db"), "LOCK", null, rejectLinks: true);
+
+    // A missing lock is only meaningful if its containing directory still exists.
+    private static WorldLockProbeResult InspectFile(string directory, string fileName, Func<string, Stream>? open, bool rejectLinks = false)
     {
-        var lockPath = Path.Combine(worldPath, "session.lock");
+        var lockPath = Path.Combine(directory, fileName);
         try
         {
+            if (rejectLinks && ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0
+                || (File.GetAttributes(lockPath) & FileAttributes.ReparsePoint) != 0))
+                return new(WorldLockState.Unknown, lockPath);
             using var stream = open is null
                 ? new FileStream(lockPath, FileMode.Open, FileAccess.Read, FileShare.None) : open(lockPath);
             return new(WorldLockState.Released, lockPath);
@@ -25,7 +34,7 @@ internal static class MinecraftWorldLockProbe
         {
             try
             {
-                if ((File.GetAttributes(worldPath) & FileAttributes.Directory) == 0)
+                if ((File.GetAttributes(directory) & FileAttributes.Directory) == 0)
                     return new(WorldLockState.Unknown, lockPath, ex);
                 return new(WorldLockState.Released, lockPath);
             }

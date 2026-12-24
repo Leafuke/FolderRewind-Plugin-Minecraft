@@ -5,6 +5,62 @@ namespace MineRewind.Tests;
 public sealed partial class V3VerticalSliceTests
 {
     [TestMethod]
+    public async Task BedrockConsistencyChecksDatabaseLockAndHonorsRequiredCapture()
+    {
+        using var world = TemporaryWorld.Create();
+        var activation = new FakeActivationContext(false);
+        var plugin = new MinecraftSavesPlugin();
+        await plugin.ActivateAsync(activation, default);
+        var kind = new ConfigKindRef(new(MinecraftSavesPlugin.PluginIdentity), MinecraftSavesPlugin.BedrockKindIdentity);
+        var capability = activation.Capabilities.OfType<IBackupConsistencyCapability>().Single(c => c.Kind == kind);
+        Assert.IsTrue(capability.SupportsCoordinationOnly);
+        var (config, folder) = Snapshots(world.WorldPath);
+        var context = new PluginInvocationContext(PluginId, new FakeHostServices(), default, default);
+        var request = new BackupConsistencyRequest(config with { Kind = kind }, folder, ConsistencyIntent.Prefer)
+            { CoordinationOnly = true };
+        async Task Check(string? warning)
+        {
+            await using var preferred = await capability.AcquireAsync(request, context);
+            Assert.AreEqual(world.WorldPath, preferred.SourcePath);
+            Assert.IsFalse(preferred.IsStableSourceView);
+            var required = request with { Intent = ConsistencyIntent.Require };
+            if (warning is null)
+            {
+                Assert.IsEmpty(preferred.Diagnostics);
+                await using var strict = await capability.AcquireAsync(required, context);
+                Assert.IsEmpty(strict.Diagnostics);
+                return;
+            }
+            var diagnostic = preferred.Diagnostics.Single();
+            Assert.AreEqual(DiagnosticSeverity.Warning, diagnostic.Severity);
+            Assert.AreEqual(warning, diagnostic.Code);
+            var error = await Assert.ThrowsExactlyAsync<IOException>(async () => await capability.AcquireAsync(required, context));
+            Assert.AreEqual(warning, error.Message);
+        }
+        await Check("minerewind.world_identity_unresolved");
+        var database = Directory.CreateDirectory(Path.Combine(world.WorldPath, "db"));
+        await Check(null);
+        var path = Path.Combine(database.FullName, "LOCK");
+        using (File.Open(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            await Check("minerewind.consistency_raw_source");
+        await Check(null);
+        await Assert.ThrowsExactlyAsync<OperationCanceledException>(async () => await capability.AcquireAsync(request,
+            context with { OperationCancellation = new CancellationToken(true) }));
+        await plugin.DeactivateAsync(default);
+    }
+
+    [TestMethod]
+    public void BedrockDoesNotTreatLinkedDatabaseAsReleased()
+    {
+        using var world = TemporaryWorld.Create();
+        var target = Directory.CreateDirectory(Path.Combine(world.Root, "other"));
+        try { Directory.CreateSymbolicLink(Path.Combine(world.WorldPath, "db"), target.FullName); }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        { Assert.Inconclusive("Cannot create a database link: " + ex.Message); }
+        Assert.AreEqual(WorldLockState.Unknown, MinecraftWorldLockProbe.InspectBedrock(world.WorldPath).State);
+    }
+
+    [TestMethod]
     public void LockProbeDistinguishesSharingFailuresFromAccessAndDeviceErrors()
     {
         using var world = TemporaryWorld.Create();
