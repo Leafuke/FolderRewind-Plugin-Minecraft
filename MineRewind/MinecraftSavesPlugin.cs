@@ -120,6 +120,8 @@ public sealed partial class MinecraftSavesPlugin :
         context.RegisterCapability<IPluginCapability>(this);
         context.RegisterCapability<IConfigReconciliationCapability>(new SiblingWorlds(MinecraftKind));
         context.RegisterCapability<IConfigReconciliationCapability>(new SiblingWorlds(BedrockKind));
+        context.RegisterCapability<IFolderMetadataCapability>(new BedrockFolderMetadata());
+        context.RegisterCapability<IBackupConsistencyCapability>(new BedrockBackupConsistency());
         _activated = true;
         return ValueTask.FromResult(PluginActivationResult.Empty);
     }

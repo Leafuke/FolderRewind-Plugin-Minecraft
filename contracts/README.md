@@ -1,6 +1,6 @@
 # Public Host contract
 
-MineRewind 1.11.3 targets the published `FolderRewind.Plugin.Abstractions 3.25.0` / Plugin API 3.25 with assembly identity `3.0.0.0`. `source-manifest.json` records the Host source commit, source digest, public package URL, package SHA-256 and contract DLL SHA-256. The source hashes cover the committed Git blobs so that checkout line endings do not affect them.
+MineRewind targets the published `FolderRewind.Plugin.Abstractions 3.25.0` / Plugin API 3.25 with assembly identity `3.0.0.0`. `source-manifest.json` records the Host source commit, source digest, public package URL, package SHA-256 and contract DLL SHA-256. The source hashes cover the committed Git blobs so that checkout line endings do not affect them.
 
 The release workflow restores the pinned SDK from NuGet.org into a dedicated package cache. `PackFrPlugin` verifies the restored NuGet archive, the DLL inside it and the DLL selected by MSBuild against the recorded hashes. After restore, `dotnet msbuild MineRewind/MineRewind.csproj -t:VerifyResolvedContract` runs the same check independently.
 
@@ -14,4 +14,4 @@ For an isolated candidate build, run `tools/Build-Plugin.ps1 -Development` with 
 
 The [read and incremental state specification](minecraft-read-and-state-v1.md) defines bounded NBT/scanning profiles, metadata cancellation, and optional diagnostic summaries for the existing v1 format. Preview providers implement the API 3.18 demand contract; no legacy preview invocation path is retained.
 
-The [layout facts specification](../docs/architecture/world-layout-facts.md) defines shared path grammar, Source boundaries and purpose-specific recognition, including selected-dimension root resolution without file enumeration. The [Full v1 specification](../docs/architecture/minecraft-world-full-v1.md) defines legacy read-only compatibility, write retirement and materialization space lifetimes. The independent `global.json` pins .NET 10.0.404 with `latestPatch`. Use `tools/Build-Plugin.ps1` to restore, build, test and package the plugin locally or in CI.
+The [layout facts specification](../docs/architecture/world-layout-facts.md) defines shared path grammar, Source boundaries and purpose-specific recognition, including selected-dimension root resolution without file enumeration. The [Full v1 specification](../docs/architecture/minecraft-world-full-v1.md) defines legacy read-only compatibility, write retirement and materialization space lifetimes. The independent `global.json` pins .NET 10.0.405 with `latestPatch`. Use `tools/Build-Plugin.ps1` to restore, build, test and package the plugin locally or in CI.

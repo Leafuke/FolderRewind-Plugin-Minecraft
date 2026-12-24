@@ -35,6 +35,57 @@ public sealed class ChunkContentFingerprintTests
     }
 
     [TestMethod]
+    [DataRow(2, 4, false)]
+    [DataRow(17, 5, false)]
+    [DataRow(37, 6, false)]
+    [DataRow(65, 7, true)]
+    [DataRow(256, 8, false)]
+    [DataRow(257, 9, false)]
+    [DataRow(4096, 12, false)]
+    public void PackedBlocksPreserveCanonicalBytesIncludingLastPartialWord(int count, int bits, bool longNames)
+    {
+        var names = Enumerable.Range(0, count).Select(i =>
+            (longNames ? "mod:" + new string('界', 400) : "mod:stone") + i).ToArray();
+        var root = Chunk(1);
+        var perWord = 64 / bits;
+        var data = new long[(4096 + perWord - 1) / perWord];
+        using var canonical = new MemoryStream();
+        using var writer = new BinaryWriter(canonical, Encoding.UTF8, true);
+        writer.Write((sbyte)-4);
+        for (int i = 0; i < 4096; i++)
+        {
+            int index = (i * 31 + 1) % count;
+            data[i / perWord] |= (long)index << (i % perWord * bits);
+            writer.Write(names[index]);
+        }
+        if (4096 % perWord != 0) data[^1] |= -1L << (4096 % perWord * bits);
+        var section = (NbtCompound)((NbtList)root["sections"]!)[0];
+        section["block_states"] = new NbtCompound("block_states")
+        {
+            new NbtList("palette", names.Select(State).ToArray()), new NbtLongArray("data", data)
+        };
+        var bytes = Bytes(root);
+        var fingerprint = Read(root);
+        Assert.AreEqual(Convert.ToHexString(SHA256.HashData(canonical.ToArray())), fingerprint.Blocks);
+        Assert.AreEqual(fingerprint, ChunkContentFingerprint.ReadValidated(bytes, bytes.Length, new(-1, 0), default));
+    }
+
+    [TestMethod]
+    public void AirSectionIgnoresUnusedMaterialsButRejectsOutOfRangeIndices()
+    {
+        var root = Chunk(1);
+        var section = (NbtCompound)((NbtList)root["sections"]!)[0];
+        var words = new NbtLongArray("data", new long[256]);
+        section["block_states"] = new NbtCompound("block_states")
+        {
+            new NbtList("palette", [State("minecraft:air"), State("minecraft:dirt")]), words
+        };
+        Assert.AreEqual(Convert.ToHexString(SHA256.HashData(Array.Empty<byte>())), Read(root).Blocks);
+        words.Value[^1] = 2L << 60;
+        Assert.IsNull(ChunkContentFingerprint.Read(Bytes(root), new(-1, 0)));
+    }
+
+    [TestMethod]
     public void ValidatedClassificationNeverReceivesMalformedOrCanceledPayloads()
     {
         var called = false;

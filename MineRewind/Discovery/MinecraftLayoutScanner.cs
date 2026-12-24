@@ -101,14 +101,17 @@ internal sealed class MinecraftLayoutScanner(MinecraftDiscoveryContext context)
         var worldName = System.IO.Path.GetFileName(world);
         if (location.Edition == MinecraftEdition.Bedrock)
         {
-            var label = context.ReadText(System.IO.Path.Combine(world, "levelname.txt"), location.Source)?
-                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
+            var label = ReadBedrockWorldName(context, world, location.Source);
             if (!string.IsNullOrWhiteSpace(label)) worldName = label;
         }
         instance.Worlds.Add(new(world, worldName));
         instance.Sources.Add(location.Source);
         _worldOwners.Add(world, key);
     }
+
+    internal static string? ReadBedrockWorldName(MinecraftDiscoveryContext context, string world, string source)
+        => context.ReadText(System.IO.Path.Combine(world, "levelname.txt"), source)?
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
 
     private static MinecraftEdition GuessEdition(string world)
         => Directory.Exists(System.IO.Path.Combine(world, "db"))

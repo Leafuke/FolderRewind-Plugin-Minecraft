@@ -47,7 +47,11 @@ try
         foreach (var file in files)
         {
             var relative = Path.GetRelativePath(source, file).Replace('\\', '/');
-            archive.CreateEntryFromFile(file, relative, CompressionLevel.Optimal);
+            var entry = archive.CreateEntry(relative, CompressionLevel.Optimal);
+            entry.LastWriteTime = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            using var target = entry.Open();
+            using var input = File.OpenRead(file);
+            input.CopyTo(target);
         }
     }
     File.Move(temporary, output, overwrite: true);

@@ -3,6 +3,16 @@
 ###############################################################################
 * text=auto
 
+# The release package includes these files or embeds them as resources.
+MineRewind/**/*.cs text eol=crlf
+MineRewind.World/**/*.cs text eol=crlf
+MineRewind/manifest.json text eol=crlf
+MineRewind/settings.schema.json text eol=crlf
+MineRewind/preview-dependencies.NOTICE.txt text eol=crlf
+MineRewind.World/Colors/*.json text eol=crlf
+MineRewind.World/Colors/MCASelector.LICENSE.txt text eol=crlf
+contracts/source-manifest.json text eol=crlf
+
 ###############################################################################
 # Set default behavior for command prompt diff.
 #
